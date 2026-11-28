@@ -1,12 +1,17 @@
 # pharma_back_py — EasyFarma API on FastAPI
 
 A full rewrite of the **EasyFarma** pharmacy backend (`farmacia-ko2-back`, Spring Boot 3 /
-Java 21) on **fully async FastAPI**. Same database, same 25 REST endpoints, same JSON
+Java 21) on **fully async FastAPI**. Same data, same 25 REST endpoints, same JSON
 contract — so the existing Angular frontend talks to it without a single change.
 
 **It is live.** Since 2026-10-12 the production frontend at `pharma.ko2-oreilly.com` is
-served by this API, running on a Hetzner VPS behind Cloudflare. The Java backend stays up
-on its own subdomain as a rollback path.
+served by this API, running on a Hetzner VPS behind Cloudflare. The Java backend was
+switched off on 2026-10-17.
+
+**Database: PostgreSQL 18, migrated from MySQL in November 2026.** The original lived on
+Aiven's free MySQL plan, which Aiven retired (shutdown and deletion on 2026-12-21). The
+data now lives in a PostgreSQL container on the same VPS, reached over an internal Docker
+network with no published port — see [Moving from MySQL to PostgreSQL](#moving-from-mysql-to-postgresql).
 
 ## Why
 
@@ -22,7 +27,7 @@ than quietly introduced.
 | Web framework | `fastapi` 0.141 | `spring-boot-starter-web` |
 | ASGI server | `uvicorn[standard]` | embedded Tomcat |
 | Async ORM | `sqlalchemy[asyncio]` 2.0 | Hibernate / Spring Data JPA |
-| MySQL driver | `aiomysql` | `mysql-connector-j` |
+| PostgreSQL driver | `asyncpg` | `postgresql` JDBC (the Java used `mysql-connector-j`) |
 | Validation / DTOs | `pydantic` v2 | Jakarta Validation + DTOs |
 | JWT | `PyJWT` | `jjwt` |
 | Password hashing | `bcrypt` | `BCryptPasswordEncoder` |
@@ -38,13 +43,11 @@ Python 3.14. Every version pinned in `requirements.txt` — there is no
   `asyncio.to_thread(...)` — `bcrypt` included: four hashes in a row block the loop for
   **821 ms** called directly, **22 ms** through a thread. Spring never had this problem
   because each request owned a Tomcat thread.
-- **The connection pool is capped at 3** (`pool_size=3, max_overflow=0`) to stay inside the
-  Aiven quota, mirroring `hikari.maximum-pool-size=3` in the Java.
+- **The connection pool is capped at 3** (`pool_size=3, max_overflow=0`), mirroring
+  `hikari.maximum-pool-size=3` in the Java. It was set for the Aiven quota and kept: the
+  database now shares a small VPS with ten other containers.
 - **Same database, same passwords.** Spring's `$2a$` BCrypt hashes verify as-is with
   Python's `bcrypt`, so no user had to reset anything.
-- **Stricter TLS than the original.** The Java connects to Aiven with
-  `verifyServerCertificate=false`; this API ships Aiven's CA certificate and verifies the
-  chain and the hostname.
 - **`models/` and `schemas/` are separate packages**, though Java keeps both in `model/`.
 - **Every file carries its layer as a suffix** — `user_model.py`, `user_schema.py`,
   `user_repository.py`, `user_service.py`, `user_controller.py`. The idiomatic short form
@@ -72,30 +75,36 @@ app at startup naming the variable, instead of failing later with something cryp
 
 > **On Windows**, start it with `python -m app.main`, not the bare `uvicorn` command.
 > uvicorn 0.36+ picks the event loop through a factory and ignores
-> `set_event_loop_policy`; the Windows default (`ProactorEventLoop`) cannot do MySQL's
-> mid-connection TLS upgrade, and the failure surfaces as an unhelpful
+> `set_event_loop_policy`; the Windows default (`ProactorEventLoop`) could not do MySQL's
+> mid-connection TLS upgrade, and the failure surfaced as an unhelpful
 > `OSError [WinError 87]`. `app/main.py` pins `asyncio:SelectorEventLoop`, which is also
-> the Linux default, so it is one line for both systems.
+> the Linux default, so it is one line for both systems — kept after the move to
+> PostgreSQL so the app and the integration tests run on the same loop.
+>
+> Locally you need a PostgreSQL to point `DB_*` at. The quickest is a throwaway container
+> loaded with the same schema the tests use:
+> `docker run -d --name pharma-db -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=pharma -p 127.0.0.1:5432:5432 postgres:18.7-alpine`,
+> then `psql` the file `tests/schema.sql` into it.
 
 ## Tests
 
 ```bash
 pytest -q                 # 200 tests, ~2 s, no network and no database
-pytest -m integration     # against a real MySQL in Docker (Testcontainers), ~30 s
+pytest -m integration     # against a real PostgreSQL in Docker (Testcontainers), ~15 s
 ```
 
 Every external boundary is mocked in the default run: it never opens a connection to
-Aiven, to AEMPS or to the AI service.
+the database, to AEMPS or to the AI service.
 
 **Integration tests run against the real schema, not one generated from the models.** The
 database schema was created by hand (`ddl-auto=none` in the original Java backend), and the
 ORM models deliberately declare no foreign keys, so `create_all()` would build a database
 without the `ON DELETE CASCADE` rules that matter most. Instead, `tests/schema.sql` is the
-production DDL dumped with `SHOW CREATE TABLE`, loaded into a throwaway MySQL container.
-The suite runs twice — on **MySQL 8.0.45** (production today) and on **8.4** (the version
-the managed database is forced onto after 31 October 2026) — so the upgrade is tested
-before it happens. They are excluded from the default run with a pytest marker, so the
-fast suite and CI do not need Docker.
+production DDL — the very file the production database was created from — loaded into a
+throwaway PostgreSQL container of the **exact same version** (18.7). Until the migration it
+was the MySQL DDL dumped with `SHOW CREATE TABLE`, and the suite ran on both MySQL 8.0 and
+8.4. They are excluded from the default run with a pytest marker, so the fast suite does
+not need Docker.
 
 **The suite was tested against itself.** Five real bugs were injected one at a time — an
 auth gate removed from `/articulos`, `require_role` comparing against the wrong role
@@ -114,7 +123,7 @@ nothing reaches the server without passing both test suites:
 
 ```
 push ──┬──▶ tests         200 unit and contract tests, mocked database
-       └──▶ integration   real MySQL 8.0 and 8.4 via Testcontainers
+       └──▶ integration   real PostgreSQL 18.7 via Testcontainers
                  │  both must pass
                  ▼
             build-and-push   image to ghcr.io, tagged `latest` and the commit SHA
@@ -130,9 +139,34 @@ If the API does not answer 200 within 30 seconds of the restart, the job fails a
 the container's last log lines.
 
 The server pulls the image; it never builds. The `docker-compose.yml` here is the one
-running in production — it joins an external Docker network so the API can reach the AI
-microservice by container name. Changes to that file or to the server's `.env` are still
+running in production — it joins two external Docker networks: one to reach the AI
+microservice by container name, and `ko2-db` to reach the database, which belongs to
+another Compose project (`server-infrastructure`). Changes to that file or to the server's `.env` are still
 applied by hand: the pipeline only swaps the image.
+
+## Moving from MySQL to PostgreSQL
+
+The hard part was not the driver swap — that is one line in `requirements.txt` and one in
+`config.py`, because the ORM hides the dialect. It was keeping behaviour that MySQL gave
+for free and that nothing in the code mentioned:
+
+- **Case- and accent-insensitive text.** MySQL's `utf8mb4_general_ci` collation made
+  `ibuprofeno` find `Ibuprofeno` and `cafeina` find `Cafeína` — in `=`, in `LIKE` and in
+  `UNIQUE` — so the login, the product search and the duplicate-username check all relied on
+  it silently. PostgreSQL compares exactly. The usual advice is the `citext` type, and it
+  **does not work here**: SQLAlchemy's asyncpg dialect sends every parameter with an explicit
+  cast (`$1::VARCHAR`), and `citext = varchar` resolves to a case-sensitive `text = text`.
+  Measured: with `citext`, logging in as `Tester` no longer finds the user `tester`. The
+  schema uses a nondeterministic ICU collation instead (`und-u-ks-level1`), declared on each
+  column, which wins over the parameter's type — and PostgreSQL 18 is the first version that
+  allows `LIKE` on such a collation. `tests/integration/test_collation_postgres.py` pins all
+  of it, and was shown to fail both without the collation and with `citext`.
+- **`CHAR` padding.** MySQL strips the trailing spaces of a `char(13)` on read; PostgreSQL
+  returns them. The 13-digit product codes became `varchar(13)`.
+- **Enums and identities.** MySQL's inline `enum(...)` became a named PostgreSQL type with
+  the exact name SQLAlchemy casts to; `AUTO_INCREMENT` became `GENERATED BY DEFAULT AS
+  IDENTITY`, so the imported ids could be kept, with each sequence moved past the highest id
+  after the load.
 
 ## Documentation
 

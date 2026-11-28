@@ -1,4 +1,4 @@
-# tests/integration/test_articulo_cascada_mysql.py
+# tests/integration/test_articulo_cascada_postgres.py
 #
 # Segundo test del nivel 3, y el punto 1 de "lo que falta" de ESTRUCTURA
 # §9 ter. Nacio el 2026-10-17 fijando la cascada que se comprobo a mano en
@@ -38,7 +38,7 @@ CODIGO_INTACTO = "8470002222222"
 
 
 async def _preparar(sesion) -> dict[str, int]:
-    """Deja en MySQL el escenario completo y devuelve los id que hacen falta.
+    """Deja en la base el escenario completo y devuelve los id que hacen falta.
 
     Lo que queda escrito:
       * un usuario (fk_usuario_ventas obliga a que exista)
@@ -46,11 +46,14 @@ async def _preparar(sesion) -> dict[str, int]:
       * articulo B, con UNA venta
       * una fila en ventas_canceladas, que no cuelga de ningun articulo
 
-    El commit() del final no es decorativo: MySQL va en REPEATABLE READ, y
+    El commit() del final no es decorativo: la peticion escribe con OTRA
+    sesion, y sin commit no veria ni el usuario ni los articulos.
+
+    ANTES (MySQL) el motivo era ademas otro: MySQL va en REPEATABLE READ, y
     si la sesion del test se quedara dentro de una transaccion abierta,
-    seguiria viendo la foto de ANTES de la peticion -- y el test
-    afirmaria que el articulo sigue activo. Con el commit, la primera
-    lectura de despues abre transaccion nueva y ve lo que hay de verdad.
+    seguiria viendo la foto de ANTES de la peticion. Postgres va en READ
+    COMMITTED -- cada sentencia ve lo confirmado hasta ese momento --, asi
+    que esa trampa ya no existe; el commit sigue haciendo falta por lo otro.
     """
     sesion.add(Users(username="tester", password="x", enabled=True, permiso="ADMIN"))
 

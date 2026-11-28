@@ -5,7 +5,6 @@
 #   AsyncSessionLocal  -> el EntityManagerFactory / SessionFactory de Hibernate
 #   get_db()           -> el EntityManager que Spring inyecta en cada petición
 
-import ssl
 from collections.abc import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -25,27 +24,16 @@ from app.core.config import get_settings
 # static: el compilador te para, aquí no para nadie hasta que se ejecuta.
 settings = get_settings()
 
-# ── TLS contra Aiven ──────────────────────────────────────────────────────
+# ── TLS contra Aiven: QUITADO el 2026-11-28 ───────────────────────────────
 #
-# INCORRECTO (esto lo dicté mal yo, no es tuyo):
-#     ssl_context = ssl.create_default_context()
+# ANTES:
+#     ssl_context = ssl.create_default_context(cafile=str(settings.aiven_ca_file))
 #
-# Dije que Aiven usaba una CA pública y que el contexto por defecto bastaba.
-# No es cierto: Aiven firma el certificado del servidor con una CA propia, así
-# que la verificación falla con
-#
-#     ssl.SSLCertVerificationError: [SSL: CERTIFICATE_VERIFY_FAILED]
-#     certificate verify failed: self-signed certificate in certificate chain
-#
-# La solución NO es desactivar la verificación (eso es lo que hace el backend
-# Java con verifyServerCertificate=false: cifra, pero no comprueba con quién
-# habla, así que no protege de un man-in-the-middle). Se le pasa el ca.pem de
-# la consola de Aiven, que está en la raíz del repositorio, y así queda
-# verify_mode=CERT_REQUIRED y check_hostname=True. Es el truststore de Java.
-#
-# El fichero no es un secreto: es el certificado público de la CA. Por eso va
-# versionado, y por eso su ruta vive en Settings y no escrita a mano aquí.
-ssl_context = ssl.create_default_context(cafile=str(settings.aiven_ca_file))
+# Aiven exigia TLS y firmaba con una CA propia, de ahi el ca.pem (era el
+# truststore de Java). La base es ahora el Postgres de Hetzner, en el mismo
+# servidor que la API: la conexion va por la red interna de Docker ko2-db, no
+# sale de la maquina y Postgres no publica puerto. Cifrar eso no protege de
+# nadie que no tenga ya root en el servidor.
 
 # ── El pool de conexiones ─────────────────────────────────────────────────
 #
@@ -57,12 +45,14 @@ engine = create_async_engine(
     pool_size=3,          # Limita las conexiones a la BD, como hikari.maximum-pool-size=3
     max_overflow=0,       # No permite abrir conexiones extra por encima del pool_size
     pool_pre_ping=True,   # Comprueba que la conexión está viva antes de usarla (test-on-borrow)
-    # AÑADIDO: Aiven cierra las conexiones que llevan un rato ociosas. Con sólo
+    # AÑADIDO: Aiven cerraba las conexiones que llevaban un rato ociosas. Con sólo
     # pool_pre_ping te enteras al usarla (y gastas un ping); reciclándolas cada
     # 30 minutos no llegas a tener conexiones zombis en el pool. Es el
     # maxLifetime de Hikari.
+    # Con el Postgres local eso ya no pasa, pero reciclar sigue siendo barato
+    # y protege de lo mismo si un dia se reinicia la base con la API viva.
     pool_recycle=1800,
-    connect_args={"ssl": ssl_context},  # Inyecta el SSL obligatorio para Aiven
+    # ANTES: connect_args={"ssl": ssl_context},  # el TLS obligatorio de Aiven
     # TU VERSIÓN: echo=False fijo.
     # Funciona, pero así lo tienes atado al entorno y en producción no se
     # llenan los logs de SQL. Es el spring.jpa.show-sql del application.properties.

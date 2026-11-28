@@ -83,7 +83,7 @@ jobs:
           PORT: 8001
           JWT_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           DB_HOST: localhost
-          DB_PORT: 3306
+          DB_PORT: 5432
           DB_NAME: test
           DB_USER: test
           DB_PASSWORD: test
@@ -92,7 +92,7 @@ jobs:
           ENVIRONMENT: test
         run: pytest -q
 
-  # Nivel 3 (ESTRUCTURA 9 ter): los mismos tests que en local, contra un MySQL
+  # Nivel 3 (ESTRUCTURA 9 ter): los mismos tests que en local, contra un Postgres
   # de verdad levantado por Testcontainers. Lo que aqui se caza no lo puede ver
   # el job de arriba: las cascadas de las claves ajenas, los NOT NULL y la
   # collation solo existen si hay una base de datos aplicandolos.
@@ -129,7 +129,7 @@ jobs:
           PORT: 8001
           JWT_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           DB_HOST: localhost
-          DB_PORT: 3306
+          DB_PORT: 5432
           DB_NAME: test
           DB_USER: test
           DB_PASSWORD: test
@@ -141,7 +141,7 @@ jobs:
   build-and-push:
     # Sin esto, los tests correrian EN PARALELO con el build y la imagen se
     # publicaria igual aunque salieran rojos. Son los dos jobs: los 195 con
-    # mocks y los de integracion contra MySQL real.
+    # mocks y los de integracion contra Postgres real (MySQL hasta el 28/11/2026).
     needs: [tests, integration]
     runs-on: ubuntu-latest
 

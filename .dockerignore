@@ -36,4 +36,4 @@ pytest.ini
 
 # La clave privada de despliegue, por si alguna vez aparece por aqui.
 *.pem
-!ca.pem
+# ANTES: !ca.pem -- la CA de Aiven, que ya no se usa (2026-11-28).

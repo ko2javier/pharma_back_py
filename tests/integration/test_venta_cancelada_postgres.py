@@ -1,13 +1,15 @@
-# tests/integration/test_venta_cancelada_mysql.py
+# tests/integration/test_venta_cancelada_postgres.py
 #
 # Primer test del nivel 3. Fija una divergencia entre el modelo y el esquema
-# REAL de Aiven que los 195 tests no pueden ver:
+# REAL que los 195 tests no pueden ver (era el de Aiven, y el de Postgres lo
+# conserva a proposito, ver tests/schema.sql):
 #
 #     ventas.nameproducto               varchar(100)  DEFAULT NULL   <- admite NULL
 #     ventas_canceladas.nombre_producto varchar(255)  NOT NULL       <- no lo admite
 #
 # cancelar_venta copia uno en otro. Una venta sin nombre de producto no se
-# puede cancelar: el INSERT revienta con ERROR 1048 y el cliente recibe un 500.
+# puede cancelar: el INSERT revienta con un not_null_violation (SQLSTATE 23502;
+# en MySQL era el ERROR 1048) y el cliente recibe un 500.
 # El modelo VentaCancelada declara la columna Optional, la fabrica del
 # conftest de arriba la construye con None, y con la sesion falsa todo pasa.
 #
@@ -39,7 +41,7 @@ VENDIDAS = 2
 
 
 async def _preparar_venta(sesion, nameproducto: str | None, enabled: bool = True) -> int:
-    """Una venta confirmada en MySQL, con su usuario y su articulo.
+    """Una venta confirmada en la base, con su usuario y su articulo.
 
     El usuario y el articulo no son relleno: fk_usuario_ventas y
     fk_articulos_ventas obligan a que existan. Sin ellos el INSERT de la
@@ -64,7 +66,7 @@ async def _contar(sesion, modelo) -> int:
 
 
 async def _articulo(sesion) -> tuple[int, bool]:
-    """(cantidad, enabled) tal como estan en MySQL. Se leen las columnas y no
+    """(cantidad, enabled) tal como estan en la base. Se leen las columnas y no
     el objeto: el de la sesion del test es la foto de _preparar_venta, y la
     peticion escribio con OTRA sesion."""
     fila = (await sesion.execute(
@@ -76,15 +78,19 @@ async def _articulo(sesion) -> tuple[int, bool]:
 # -------------------------------------------------------------------------
 # La causa: el NOT NULL de ventas_canceladas
 # -------------------------------------------------------------------------
-async def test_cancelar_venta_sin_nombre_revienta_con_error_1048(sesion):
+async def test_cancelar_venta_sin_nombre_revienta_con_not_null_violation(sesion):
     id_venta = await _preparar_venta(sesion, nameproducto=None)
 
     with pytest.raises(IntegrityError) as error:
         await VentaService.cancelar_venta(sesion, id_venta, "admin")
 
-    # 1048 = "Column cannot be null". Se comprueba el codigo y la columna,
-    # no solo el tipo: un IntegrityError tambien lo daria una clave ajena.
-    assert error.value.orig.args[0] == 1048
+    # 23502 = not_null_violation. Se comprueba el codigo y la columna, no
+    # solo el tipo: un IntegrityError tambien lo daria una clave ajena (23503).
+    #
+    # ANTES (MySQL): assert error.value.orig.args[0] == 1048
+    # Con asyncpg, .orig es el envoltorio de SQLAlchemy; el codigo SQL
+    # estandar esta en .orig.sqlstate.
+    assert error.value.orig.sqlstate == "23502"
     assert "nombre_producto" in str(error.value.orig)
 
 
@@ -101,11 +107,11 @@ async def test_endpoint_cancelar_venta_sin_nombre_hoy_da_500_y_no_borra(client, 
     assert r.json() == {"error": "Error interno del servidor"}
     # Lo importante: el fallo no deja la base a medias. La venta no se borro
     # y no hay cancelacion huerfana. La peticion uso su propia sesion (como
-    # en produccion), asi que esto es lo que quedo en MySQL, no en memoria.
+    # en produccion), asi que esto es lo que quedo en la base, no en memoria.
     assert await _contar(sesion, Ventas) == 1
     assert await _contar(sesion, VentaCancelada) == 0
     # Y el stock NO subio, aunque la suma se hizo antes del INSERT que
-    # revento. Es la atomicidad de las tres escrituras, contra MySQL.
+    # revento. Es la atomicidad de las tres escrituras, contra la base real.
     assert await _articulo(sesion) == (STOCK_INICIAL, True)
 
 
@@ -126,8 +132,9 @@ async def test_endpoint_cancelar_venta_con_nombre_da_200(client, autenticar, ses
     assert cancelacion.nombre_producto == "Ibuprofeno 600mg"
     assert cancelacion.responsable == "admin"
     assert cancelacion.status == CancellationStatus.CANCELLED
-    # decimal(10,2) en Aiven, double en ventas: MySQL lo devuelve como
-    # Decimal y SQLAlchemy (Double en el modelo) lo convierte a float.
+    # numeric(10,2) en ventas_canceladas, double en ventas: la base lo
+    # devuelve como Decimal y SQLAlchemy (Double en el modelo) lo convierte a
+    # float. Era igual con el decimal de MySQL.
     assert cancelacion.importe == pytest.approx(25.90)
     # Y lo vendido volvio al stock.
     assert await _articulo(sesion) == (STOCK_INICIAL + VENDIDAS, True)

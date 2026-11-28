@@ -27,11 +27,11 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # <scope>test</scope> del pom.xml.
 COPY app/ ./app/
 
-# El ca.pem SI entra, y es imprescindible: Aiven firma con una CA propia y sin
-# ese fichero la conexion muere con CERTIFICATE_VERIFY_FAILED. No es un
-# secreto (es un certificado publico, cero claves privadas) y por eso esta
-# versionado en el repositorio.
-COPY ca.pem .
+# ANTES (hasta el 2026-11-28):
+#     COPY ca.pem .
+# Era la CA propia con la que Aiven firmaba su certificado. Con la base en el
+# Postgres del propio servidor, por la red interna de Docker, no hay TLS que
+# verificar: ver core/database.py.
 
 # El .env NO entra nunca (ver .dockerignore): en produccion las variables las
 # pone docker-compose. Una imagen con credenciales dentro es una imagen que no
@@ -65,7 +65,9 @@ EXPOSE 8001
 #    cambia nada; se escribe completo para que sea la MISMA linea en Windows y
 #    en el VPS y para que no se pierda el motivo — el ProactorEventLoop de
 #    Windows no sabe hacer el paso a TLS a mitad de conexion que exige MySQL, y
-#    la conexion a Aiven muere con un WinError 87 que no dice nada.
+#    la conexion a Aiven moria con un WinError 87 que no dice nada. Desde el
+#    2026-11-28 la base es Postgres (asyncpg, sin ese paso a TLS), pero se
+#    deja: los tests de integracion corren en el mismo bucle que la app.
 #    Efecto secundario que conviene saber: con esto NO se usa uvloop, que es lo
 #    que elegiria "auto". Se cambia un poco de velocidad por correccion.
 #

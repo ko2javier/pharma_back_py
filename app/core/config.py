@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     #
     # Dos problemas. Uno: en el .env no existe DB_URL, así que pydantic
     # lanzaba "Field required". Dos: aunque existiera, una URL de SQLAlchemy
-    # lleva usuario y contraseña dentro (mysql+aiomysql://user:pass@host...),
+    # lleva usuario y contraseña dentro (postgresql+asyncpg://user:pass@host...),
     # de modo que tendrías el mismo secreto en dos sitios y una contraseña
     # con @ o # rompería la cadena.
     #
@@ -51,18 +51,15 @@ class Settings(BaseSettings):
     db_user: str
     db_password: str
 
-    # ── Certificado de la CA de Aiven ─────────────────────────────────────
+    # ── Certificado de la CA de Aiven: QUITADO el 2026-11-28 ──────────────
     #
-    # Aiven firma el certificado del servidor con una CA propia, que no está en
-    # el almacén de confianza del sistema. Sin este fichero, el handshake TLS
-    # muere con "CERTIFICATE_VERIFY_FAILED: self-signed certificate in
-    # certificate chain". Es el equivalente al truststore de Java.
+    # ANTES:
+    #     aiven_ca_path: Path = Path("ca.pem")
     #
-    # SÍ lleva valor por defecto (al contrario que los secretos): el fichero
-    # viaja en el repositorio, no es un secreto, y la ruta es siempre la misma.
-    # Se declara aqui y no a mano en database.py para poder apuntar a otra ruta
-    # por entorno -- en la imagen Docker estará en /app/ca.pem.
-    aiven_ca_path: Path = Path("ca.pem")
+    # Hacia falta porque Aiven firmaba su certificado con una CA propia. La base
+    # ya no esta en Aiven sino en un Postgres del mismo servidor, al que la API
+    # llega por una red interna de Docker (ko2-db) sin salir de la maquina y sin
+    # puerto publicado. Sin TLS que verificar, no hay CA que cargar.
 
     # ── Microservicio de IA ───────────────────────────────────────────────
     #
@@ -123,19 +120,16 @@ class Settings(BaseSettings):
     #
     # quote_plus() escapa la contraseña. Si contiene @ : / o #, sin escapar
     # partiría la URL por el sitio equivocado y el error sería indescifrable.
-    # Ruta absoluta del ca.pem. Si en el .env se pone una ruta relativa, se
-    # resuelve contra la raíz del proyecto y no contra el directorio actual:
-    # arrancar uvicorn desde otra carpeta dejaría de encontrarlo.
-    @property
-    def aiven_ca_file(self) -> Path:
-        if self.aiven_ca_path.is_absolute():
-            return self.aiven_ca_path
-        return _PROJECT_ROOT / self.aiven_ca_path
-
+    #
+    # ANTES (hasta el 2026-11-28): la propiedad aiven_ca_file, que resolvia la
+    # ruta del ca.pem contra la raiz del proyecto, y esta URL con
+    #     f"mysql+aiomysql://..."
+    # Lo unico que cambia es el dialecto y el driver: las cinco piezas son las
+    # mismas, y en el .env solo cambian sus valores.
     @property
     def database_url(self) -> str:
         return (
-            f"mysql+aiomysql://{self.db_user}:{quote_plus(self.db_password)}"
+            f"postgresql+asyncpg://{self.db_user}:{quote_plus(self.db_password)}"
             f"@{self.db_host}:{self.db_port}/{self.db_name}"
         )
 

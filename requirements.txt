@@ -15,14 +15,15 @@ fastapi==0.141.1
 uvicorn[standard]==0.52.4
 
 
-# --- Base de datos: ORM async + driver MySQL ----------------------------------
+# --- Base de datos: ORM async + driver Postgres -------------------------------
 # ANTES: sqlalchemy[asyncio]
 sqlalchemy[asyncio]==2.0.52
-# ANTES: aiomysql
-aiomysql==0.3.2
-# NOTA: no hace falta 'cryptography'. MySQL 8 usa caching_sha2_password, que
-# normalmente la exige, pero PyMySQL manda la password por el canal cifrado
-# cuando la conexion es TLS — y Aiven obliga a TLS. Verificado en _auth.py.
+# ANTES (hasta el 2026-11-28, con la base en el MySQL de Aiven):
+#     aiomysql==0.3.2
+# La base paso al Postgres de Hetzner porque Aiven apaga su MySQL gratis el
+# 21/12/2026. asyncpg es el driver async de Postgres que SQLAlchemy usa con
+# postgresql+asyncpg://. La 0.32.0 trae rueda para Python 3.14 (la de la imagen).
+asyncpg==0.32.0
 
 
 # --- Validacion y configuracion -----------------------------------------------

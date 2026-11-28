@@ -62,6 +62,12 @@ services:
       - "127.0.0.1:${HOST_PORT:-8001}:8001"
     networks:
       - farmacia-ko2-network
+      # Desde el 2026-11-28: la base. El contenedor ko2-postgres vive en OTRO
+      # compose (server-infrastructure/portfolio-backend) y esta red es la
+      # que comparten; dentro de ella la API lo encuentra como "postgres"
+      # (DB_HOST=postgres en el .env). Antes la base era el MySQL de Aiven,
+      # por Internet, y no hacia falta ninguna red.
+      - ko2-db
 
 networks:
   # external: true significa "esta red ya existe, no la crees tu". El motivo es
@@ -75,4 +81,9 @@ networks:
   # primer "up":
   #     docker network create farmacia-ko2-network
   farmacia-ko2-network:
+    external: true
+  # La crea server-infrastructure (docker network create ko2-db, ver su
+  # README). Si no existe, "up" falla al arrancar en vez de levantar una API
+  # que no llega a su base.
+  ko2-db:
     external: true
