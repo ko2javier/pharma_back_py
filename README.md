@@ -89,7 +89,7 @@ app at startup naming the variable, instead of failing later with something cryp
 ## Tests
 
 ```bash
-pytest -q                 # 200 tests, ~2 s, no network and no database
+pytest -q                 # 202 tests, ~6 s, no network and no database
 pytest -m integration     # against a real PostgreSQL in Docker (Testcontainers), ~15 s
 ```
 
@@ -122,7 +122,7 @@ Every push to `master` goes to production through `.github/workflows/deploy.yml`
 nothing reaches the server without passing both test suites:
 
 ```
-push ──┬──▶ tests         200 unit and contract tests, mocked database
+push ──┬──▶ tests         202 unit and contract tests, mocked database
        └──▶ integration   real PostgreSQL 18.7 via Testcontainers
                  │  both must pass
                  ▼
