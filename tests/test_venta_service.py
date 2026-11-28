@@ -40,6 +40,14 @@ def repo(monkeypatch):
     espia_articulo = AsyncMock(return_value=construir_articulo(cantidad=50))
     monkeypatch.setattr(ArticuloRepository, "find_by_codigo_incluso_retirados", espia_articulo)
     espias["articulo"] = espia_articulo
+    # NUEVO (2026-11-28): registrar comprueba que el articulo esta ACTIVO con
+    # find_by_codigo. Sin este espia, ese repositorio corria contra la sesion
+    # falsa, devolvia una corrutina sin esperar -- que cuenta como "verdadero" --
+    # y la comprobacion pasaba por casualidad (lo delataban 3 RuntimeWarning
+    # "coroutine ... was never awaited").
+    espia_activo = AsyncMock(return_value=construir_articulo(cantidad=50))
+    monkeypatch.setattr(ArticuloRepository, "find_by_codigo", espia_activo)
+    espias["activo"] = espia_activo
     return espias
 
 
@@ -84,6 +92,31 @@ async def test_registrar_no_toca_el_stock(sesion, repo):
     # El objeto creado no tiene ni rastro del articulo: solo copia el codigo.
     assert venta.codigo == "8470001234567"
     assert repo["save"].await_count == 1
+
+
+async def test_registrar_un_articulo_retirado_o_inexistente_da_404_sin_guardar(sesion, repo):
+    """find_by_codigo filtra los retirados, asi que para el service un
+    retirado y un codigo que no existe son lo mismo: None -> 404. Que el filtro
+    funcione de verdad lo fijan los tests de integracion."""
+    repo["activo"].return_value = None
+
+    with pytest.raises(ResourceNotFoundException):
+        await VentaService.registrar_venta(sesion, "vendedor7", VENTA_DTO)
+
+    repo["save"].assert_not_awaited()
+    sesion.commit.assert_not_awaited()
+
+
+async def test_un_retirado_en_el_lote_no_deja_guardar_ninguna_venta(sesion, repo):
+    """El tercero del carrito esta retirado: 404 y sin commit, asi que las dos
+    primeras ventas tampoco se confirman."""
+    otro = construir_articulo(cantidad=50)
+    repo["activo"].side_effect = [otro, otro, None]
+
+    with pytest.raises(ResourceNotFoundException):
+        await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO, VENTA_DTO, VENTA_DTO])
+
+    sesion.commit.assert_not_awaited()
 
 
 # -------------------------------------------------------------------------

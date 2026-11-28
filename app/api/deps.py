@@ -91,7 +91,12 @@ async def get_current_user(
 
     # 2. Buscar al usuario en la base de datos usando el Repositorio que ya armaste
     user = await UserRepository.find_by_username(session, username=username)
-    if user is None:
+    # ANTES (hasta el 2026-11-28): if user is None:
+    # Un usuario borrado (enabled=False) seguia entrando con su token hasta
+    # que caducara (10 h): el login ya lo rechazaba, pero esto no. En el Java
+    # el borrado quitaba la fila y el token dejaba de valer. Mismo 401 que un
+    # usuario que no existe: no se le dice que esta deshabilitado.
+    if user is None or not user.enabled:
         raise excepcion_credenciales
 
     # AÑADIDO EN EL PASO 12 — suelta la conexión del pool antes de seguir.

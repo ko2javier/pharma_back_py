@@ -171,6 +171,77 @@ async def test_retirar_dos_veces_da_404_y_no_duplica_el_log(client, autenticar, 
 
 
 # -------------------------------------------------------------------------
+# Un retirado no se puede modificar: 404 y la fila intacta (2026-11-28)
+# -------------------------------------------------------------------------
+# Faltaban desde el soft delete (apuntado en el commit 5859957). Los tres
+# endpoints dan 404 sobre un retirado porque find_by_codigo y find_by_id
+# filtran enabled, pero nada lo fijaba: si alguien quitara el filtro, los 224
+# seguian en verde y el endpoint modificaria un articulo que nadie ve. Contra
+# la base de verdad porque el filtro es un WHERE: con la sesion falsa no hay
+# WHERE que probar.
+async def _fila(sesion, codigo: str):
+    """La fila tal como esta en la base: columnas, no el objeto de la sesion
+    del test (la peticion escribe con otra)."""
+    return (await sesion.execute(
+        select(Articulos.cantidad, Articulos.precio, Articulos.aemps_code, Articulos.enabled)
+        .where(Articulos.codigo == codigo)
+    )).one()
+
+
+async def test_update_stock_de_un_retirado_da_404_y_no_toca_el_stock(client, autenticar, sesion):
+    ids = await _preparar(sesion)
+    autenticar()
+    await client.delete(f"/articulos/{ids['a']}")
+    antes = await _fila(sesion, CODIGO_BORRADO)
+
+    r = await client.put("/articulos/updateStock", json=[{"codigo": CODIGO_BORRADO, "cantidadVendida": 1}])
+
+    assert r.status_code == 404
+    assert await _fila(sesion, CODIGO_BORRADO) == antes
+
+
+async def test_update_stock_en_lote_con_un_retirado_no_toca_ni_el_activo(client, autenticar, sesion):
+    """El lote es una transaccion: si un codigo da 404, el activo que iba
+    delante tampoco se descuenta."""
+    ids = await _preparar(sesion)
+    autenticar()
+    await client.delete(f"/articulos/{ids['a']}")
+    activo_antes = await _fila(sesion, CODIGO_INTACTO)
+
+    r = await client.put("/articulos/updateStock", json=[
+        {"codigo": CODIGO_INTACTO, "cantidadVendida": 1},
+        {"codigo": CODIGO_BORRADO, "cantidadVendida": 1},
+    ])
+
+    assert r.status_code == 404
+    assert await _fila(sesion, CODIGO_INTACTO) == activo_antes
+
+
+async def test_update_item_de_un_retirado_da_404_y_no_lo_modifica(client, autenticar, sesion):
+    ids = await _preparar(sesion)
+    autenticar()
+    await client.delete(f"/articulos/{ids['a']}")
+    antes = await _fila(sesion, CODIGO_BORRADO)
+
+    r = await client.put("/articulos/updateItem", json={"codigo": CODIGO_BORRADO, "cantidad": 999, "precio": 1.0})
+
+    assert r.status_code == 404
+    assert await _fila(sesion, CODIGO_BORRADO) == antes
+
+
+async def test_vincular_aemps_a_un_retirado_da_404_y_no_lo_modifica(client, autenticar, sesion):
+    ids = await _preparar(sesion)
+    autenticar()
+    await client.delete(f"/articulos/{ids['a']}")
+    antes = await _fila(sesion, CODIGO_BORRADO)
+
+    r = await client.patch(f"/articulos/{ids['a']}/aemps", json={"aempsCode": "67031", "laboratorio": "Cinfa"})
+
+    assert r.status_code == 404
+    assert await _fila(sesion, CODIGO_BORRADO) == antes
+
+
+# -------------------------------------------------------------------------
 # Lo que solo se ve con la UNIQUE KEY de verdad
 # -------------------------------------------------------------------------
 async def test_el_codigo_de_un_retirado_sigue_ocupado(client, autenticar, sesion):

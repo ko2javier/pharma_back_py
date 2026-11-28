@@ -28,7 +28,13 @@ class UserService:
 
     @staticmethod
     async def get_user_by_username(session: AsyncSession, username: str) -> Users | None:
-        return await UserRepository.find_by_username(session, username)
+        # LO VIEJO: return await UserRepository.find_by_username(session, username)
+        # GET /users/{username} devolvia a un borrado. NO se filtra en el
+        # repositorio porque find_by_username lo usan tambien crear_usuario (un
+        # borrado sigue ocupando su nombre, como el codigo de un articulo
+        # retirado) y el login (que mira enabled DESPUES de la contrasena).
+        user = await UserRepository.find_by_username(session, username)
+        return user if user and user.enabled else None
 
     @staticmethod
     async def delete_user_by_id(session: AsyncSession, user_id: int) -> None:

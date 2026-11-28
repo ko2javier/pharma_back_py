@@ -13,16 +13,17 @@
 # El modelo VentaCancelada declara la columna Optional, la fabrica del
 # conftest de arriba la construye con None, y con la sesion falsa todo pasa.
 #
-# Son tests de CARACTERIZACION: fijan lo que hace HOY la aplicacion, no lo
-# que deberia hacer. Que hacer con una venta sin nombre (rellenar "", dar un
-# 409, prohibir el NULL en ventas) esta sin decidir. El dia que se arregle,
-# los dos primeros se ponen rojos -- y eso es lo que se busca: que el cambio
-# no pase sin que nadie lo vea.
+# ANTES (hasta el 2026-11-28) eran tests de CARACTERIZACION: fijaban ese 500
+# a proposito, con "que hacer con una venta sin nombre esta sin decidir".
+# Decidido por Jabier el 28/11: se usa el nombre del ARTICULO. Los dos tests
+# que fijaban el 500 se pusieron rojos con el cambio, como estaba previsto, y
+# ahora fijan lo contrario.
 #
 # AMPLIADO el 2026-10-18: cancelar devuelve al stock lo vendido. El 500 de la
-# venta sin nombre resulta ser la prueba de atomicidad que hacia falta: el
-# fallo llega DESPUES de sumar el stock, en el INSERT de la cancelacion, asi
-# que si el stock quedara subido, la transaccion estaria partida.
+# venta sin nombre era ademas la prueba de atomicidad de las tres escrituras
+# (el fallo llegaba DESPUES de sumar el stock). Al desaparecer el 500, esa
+# prueba se rehace provocando el fallo de otra manera: ver
+# test_si_falla_la_cancelacion_el_stock_no_sube.
 from datetime import date, time
 
 import pytest
@@ -76,42 +77,65 @@ async def _articulo(sesion) -> tuple[int, bool]:
 
 
 # -------------------------------------------------------------------------
-# La causa: el NOT NULL de ventas_canceladas
+# Venta sin nombre: se cancela con el nombre del articulo (2026-11-28)
 # -------------------------------------------------------------------------
-async def test_cancelar_venta_sin_nombre_revienta_con_not_null_violation(sesion):
-    id_venta = await _preparar_venta(sesion, nameproducto=None)
-
-    with pytest.raises(IntegrityError) as error:
-        await VentaService.cancelar_venta(sesion, id_venta, "admin")
-
-    # 23502 = not_null_violation. Se comprueba el codigo y la columna, no
-    # solo el tipo: un IntegrityError tambien lo daria una clave ajena (23503).
-    #
-    # ANTES (MySQL): assert error.value.orig.args[0] == 1048
-    # Con asyncpg, .orig es el envoltorio de SQLAlchemy; el codigo SQL
-    # estandar esta en .orig.sqlstate.
-    assert error.value.orig.sqlstate == "23502"
-    assert "nombre_producto" in str(error.value.orig)
-
-
-# -------------------------------------------------------------------------
-# La consecuencia: 500 en el endpoint, y la venta sigue ahi
-# -------------------------------------------------------------------------
-async def test_endpoint_cancelar_venta_sin_nombre_hoy_da_500_y_no_borra(client, autenticar, sesion):
-    id_venta = await _preparar_venta(sesion, nameproducto=None)
+# ANTES:
+#     test_cancelar_venta_sin_nombre_revienta_con_not_null_violation
+#         -> pytest.raises(IntegrityError), sqlstate 23502, en nombre_producto
+#     test_endpoint_cancelar_venta_sin_nombre_hoy_da_500_y_no_borra
+#         -> 500, la venta seguia, 0 cancelaciones, stock sin tocar
+@pytest.mark.parametrize("sin_nombre", [None, "", "   "])
+async def test_cancelar_venta_sin_nombre_usa_el_del_articulo(client, autenticar, sesion, sin_nombre):
+    """None es lo que deja la columna (admite NULL, ventas del Java); "" se
+    trata igual porque tampoco es un nombre."""
+    id_venta = await _preparar_venta(sesion, nameproducto=sin_nombre)
     autenticar()
 
     r = await client.delete(f"/ventas/cancelar/{id_venta}", params={"responsable": "admin"})
 
-    assert r.status_code == 500
-    assert r.json() == {"error": "Error interno del servidor"}
-    # Lo importante: el fallo no deja la base a medias. La venta no se borro
-    # y no hay cancelacion huerfana. La peticion uso su propia sesion (como
-    # en produccion), asi que esto es lo que quedo en la base, no en memoria.
+    assert r.status_code == 200
+    assert await _contar(sesion, Ventas) == 0
+    cancelacion = (await sesion.execute(select(VentaCancelada))).scalar_one()
+    assert cancelacion.nombre_producto == "Ibuprofeno 600mg"
+    assert await _articulo(sesion) == (STOCK_INICIAL + VENDIDAS, True)
+
+
+async def test_cancelar_venta_sin_nombre_de_un_articulo_retirado(client, autenticar, sesion):
+    """El nombre sale del articulo aunque este retirado: es el mismo que se
+    usa para reponer el stock, y find_by_codigo_incluso_retirados lo trae."""
+    id_venta = await _preparar_venta(sesion, nameproducto=None, enabled=False)
+    autenticar()
+
+    r = await client.delete(f"/ventas/cancelar/{id_venta}", params={"responsable": "admin"})
+
+    assert r.status_code == 200
+    cancelacion = (await sesion.execute(select(VentaCancelada))).scalar_one()
+    assert cancelacion.nombre_producto == "Ibuprofeno 600mg"
+
+
+# -------------------------------------------------------------------------
+# Atomicidad de las tres escrituras
+# -------------------------------------------------------------------------
+async def test_si_falla_la_cancelacion_el_stock_no_sube(sesion):
+    """Sustituye a la prueba de atomicidad que daba la venta sin nombre.
+
+    El fallo se provoca en la TERCERA escritura, despues de sumar el stock:
+    responsable=None choca con el NOT NULL de ventas_canceladas.responsable.
+    Desde HTTP no se puede (el endpoint exige ?responsable=), por eso se llama
+    al service. Si el stock quedara subido tras el error, la transaccion
+    estaria partida.
+    """
+    id_venta = await _preparar_venta(sesion, nameproducto="Ibuprofeno 600mg")
+
+    with pytest.raises(IntegrityError) as error:
+        await VentaService.cancelar_venta(sesion, id_venta, None)
+    assert error.value.orig.sqlstate == "23502"
+    assert "responsable" in str(error.value.orig)
+
+    # Lo que hace get_db al salir sin commit: ROLLBACK.
+    await sesion.rollback()
     assert await _contar(sesion, Ventas) == 1
     assert await _contar(sesion, VentaCancelada) == 0
-    # Y el stock NO subio, aunque la suma se hizo antes del INSERT que
-    # revento. Es la atomicidad de las tres escrituras, contra la base real.
     assert await _articulo(sesion) == (STOCK_INICIAL, True)
 
 

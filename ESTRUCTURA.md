@@ -261,13 +261,14 @@ y `exceptions/` (`custom.py`, `handlers.py`).
 | GET | `/users/{username}` | autenticado | `UserController` |
 | POST | `/users/insert` | ADMIN solo puede crear SELLER; un SELLER no entra — **ver nota** | `UserController` |
 | PUT | `/users/update` | ADMIN no puede tocar ADMIN/SUPERADMIN; un SELLER no entra | `UserController` |
-| DELETE | `/users/{id}` | ADMIN no puede borrar ADMIN/SUPERADMIN; un SELLER no entra | `UserController` — **borrado lógico, ver nota** |
+| DELETE | `/users/{id}` | ADMIN no puede borrar ADMIN/SUPERADMIN; un SELLER no entra | `UserController` — **borrado lógico, ver nota** (desde el 28/11 el borrado desaparece de todo: lista, búsqueda, segundo DELETE → 404, y su token deja de valer) |
 | GET | `/articulos/All` | autenticado | `ArticuloController` |
 | GET | `/articulos/search/{keyword}` | autenticado | `ArticuloController` |
 | POST | `/articulos/insert` | autenticado | `ArticuloController` |
 | PUT | `/articulos/updateStock` | autenticado (lote) | `ArticuloController` |
 | PUT | `/articulos/updateItem` | autenticado | `ArticuloController` |
 | PATCH | `/articulos/{id}/aemps` | autenticado | `ArticuloController` |
+| DELETE | `/articulos/{id}` | autenticado | `ArticuloController` — **borrado lógico desde el 18/10** (`enabled`): el retirado no sale en ningún listado, los tres de arriba dan 404 sobre él y venderlo también (28/11); su código sigue ocupado |
 | DELETE | `/articulos/{id}` | autenticado | `ArticuloController` |
 | GET | `/ventas/all` | autenticado | `VentaController` |
 | GET | `/ventas/{username}` | autenticado | `VentaController` |
@@ -577,7 +578,10 @@ arreglos son correctos, pero hay que mirarlos juntos.
 importa de `core/`, nunca reimplementa. Si un endpoint necesita sesión y usuario, las dos
 dependencias tienen que resolverse al mismo objeto función.
 
-**Pendiente de decisión (no es un descuido):** `DELETE /articulos/{id}` es un borrado físico y
+**ACTUALIZADO el 2026-10-18 — ya no es así:** `articulos` tiene columna `enabled` (añadida a mano en Aiven) y el
+borrado es **lógico**; las ventas sobreviven. Ver §9 ter. Lo de abajo es el razonamiento de entonces.
+
+~~**Pendiente de decisión (no es un descuido):**~~ `DELETE /articulos/{id}` es un borrado físico y
 **se lleva por delante el historial de ventas del artículo**. Comprobado en
 `information_schema` de Aiven: `fk_articulos_ventas`, `ventas.codigo` → `articulos.codigo`,
 `DELETE RULE: CASCADE`. Es el mismo caso que saltó con `users` en el paso 6, donde se pasó a
@@ -1068,11 +1072,11 @@ versión exacta que dé `SELECT VERSION()` en Aiven. `mysql:8.4` a secas es el �
 
 | Columna | En Aiven | En el modelo | Efecto |
 |---|---|---|---|
-| `ventas_canceladas.nombre_producto` | `varchar(255)` **NOT NULL** | `String(100)`, `Optional` | cancelar una venta con `nameproducto` NULL → `ERROR 1048` → **500** |
+| `ventas_canceladas.nombre_producto` | `varchar(255)` **NOT NULL** | `String(100)`, `Optional` | ~~cancelar una venta con `nameproducto` NULL → `ERROR 1048` → **500**~~ **arreglado el 28/11**: se usa el nombre del artículo (decisión de Jabier) |
 | `ventas_canceladas.importe` | **`decimal(10,2)`** NOT NULL | `Double`, `Optional` | 25.905 se guarda como 25.91 |
 | `ventas_canceladas.fecha` | `DEFAULT CURRENT_TIMESTAMP` | sin default de servidor | el §7 decía que no había ninguna (corregido) |
 | `users.permiso` | `varchar(20)` DEFAULT `'SELLER'` | `String(50)` | un permiso de más de 20 caracteres no cabe |
-| `ventas.nameproducto`, `ventas.dnicliente` | admiten **NULL** | `Mapped[str]`; `VentaOut` los exige | una sola fila con NULL tumbaría `GET /ventas/all` entero con un 500 |
+| `ventas.nameproducto`, `ventas.dnicliente` | admiten **NULL** | `Mapped[str]`; `VentaOut` los exige | una sola fila con NULL tumbaría `GET /ventas/all` entero con un 500. **28/11: `nameproducto` ya es `Optional` en `VentaOut`** (lo fija `test_ventas_postgres.py`); `dnicliente` sigue igual, con 0 filas NULL |
 
 **Comprobado en Aiven el 13/10:** `SELECT COUNT(*) FROM ventas WHERE nameproducto IS NULL OR
 dnicliente IS NULL` → **0**. Las dos últimas filas son un riesgo latente, no un fallo activo. Por
@@ -1088,7 +1092,13 @@ mayúsculas **y acentos**: medido, `LIKE '%nino%'` encuentra `Niño`.
 
 ### Los tres tests
 
-Son de **caracterización**: fijan lo que la aplicación hace hoy, no lo que debería hacer.
+**SUPERADO el 2026-11-28** (y la base ya es Postgres: el 1048 era de MySQL). Decidido qué hacer con la venta sin
+nombre: el del artículo. Los dos primeros se pusieron rojos como estaba previsto y se reescribieron como
+`test_cancelar_venta_sin_nombre_usa_el_del_articulo` (None, `""` y `"   "`) y `..._de_un_articulo_retirado`; la
+prueba de atomicidad pasa a `test_si_falla_la_cancelacion_el_stock_no_sube` (responsable=None), validada metiendo
+un `commit()` a mitad de la cancelación. Fichero: `test_venta_cancelada_postgres.py`. Lo de abajo es como estaba.
+
+Eran de **caracterización**: fijaban lo que la aplicación hacía, no lo que debería hacer.
 
 | Test | Qué fija |
 |---|---|
@@ -1146,11 +1156,11 @@ hacer con una venta sin nombre, esos dos se pondrán rojos a propósito.
 
 ### Lo que falta del nivel 3
 
-1. ~~La cascada de `DELETE /articulos/{id}` por el endpoint~~ — **hecho el 2026-10-17**, `tests/integration/test_articulo_cascada_mysql.py` (3 tests). Validado inyectando el fallo: sin el `ON DELETE CASCADE` del `schema.sql` el `DELETE` ni siquiera se ejecuta (error 1451 de MySQL). **Reescrito el 2026-10-18** con el borrado lógico: ahora fija lo contrario, que las ventas **sobreviven** (7 tests: el retirado desaparece de `/All`, retirarlo dos veces da 404, su código sigue ocupado para la `UNIQUE KEY`, su nombre se puede volver a dar de alta).
-2. El bloqueo optimista: dos sesiones sobre el mismo artículo, la segunda → `StaleDataError` → 409.
-3. La collation desde `find_by_nombre_containing`.
+1. ~~La cascada de `DELETE /articulos/{id}` por el endpoint~~ — **hecho el 2026-10-17**, `tests/integration/test_articulo_cascada_mysql.py` (3 tests; desde el 28/11 `..._postgres.py`). Validado inyectando el fallo: sin el `ON DELETE CASCADE` del `schema.sql` el `DELETE` ni siquiera se ejecuta (error 1451 de MySQL). **Reescrito el 2026-10-18** con el borrado lógico: ahora fija lo contrario, que las ventas **sobreviven** (7 tests: el retirado desaparece de `/All`, retirarlo dos veces da 404, su código sigue ocupado para la `UNIQUE KEY`, su nombre se puede volver a dar de alta). *(2026-11-28)* +4: `updateStock` (suelto y en lote), `updateItem` y el `PATCH` de AEMPS sobre un retirado dan 404 sin tocar la fila; rojos al quitar `_ACTIVO` de `find_by_codigo`/`find_by_id`, con los 200 unitarios en verde.
+2. El bloqueo optimista: dos sesiones sobre el mismo artículo, la segunda → `StaleDataError` → 409. **Sigue sin test.** El 28/11 el revisor lo midió a mano y funciona (dos cancelaciones simultáneas → 200 y 409, se repone una vez), pero si alguien quita `version_id_col` nada se pone rojo.
+3. ~~La collation desde `find_by_nombre_containing`.~~ **Hecho el 2026-11-28** con la migración a Postgres: `test_collation_postgres.py` (7 tests).
 4. ~~Un job `integration` en `deploy.yml`~~ — **hecho el 2026-10-18**. Corre en paralelo con `tests` y el build necesita a los dos (`needs: [tests, integration]`). El primer intento salio rojo: el hook `pytest_asyncio_loop_factories` devolvia `None` en Linux y pytest-asyncio no lo admite (`d1a0d17`); ahora devuelve siempre el `SelectorEventLoop`.
-5. Decidir qué hacer con una venta sin `nameproducto` al cancelar. **Sigue abierto**: el
+5. ~~Decidir qué hacer con una venta sin `nameproducto` al cancelar.~~ **Decidido y hecho el 2026-11-28**: el nombre del artículo. Antes: **Sigue abierto**: el
    2026-10-18 se hizo la reposición de stock y esto se dejó fuera a propósito, para no
    complicarla. Su test de caracterización (el 500) es, de paso, la prueba de atomicidad de
    la cancelación: revienta después de sumar el stock, y el stock no queda subido.
@@ -1166,7 +1176,7 @@ volver a hacerlo.*
 **Estado en una línea:** *(2026-10-11)* **los 25 endpoints vivos** (`/auth` ×2 +
 `/articulos` ×7 + `/users` ×5 + `/ventas` ×5 + `/cancelaciones` ×2 + `/activity-log` ×1 +
 `/api/cima` ×3). **No queda código de negocio pendiente, y desde el 2026-10-11 tampoco tests**: 195 en verde
-(§9 bis). **El paso 14 se cerró el 2026-10-12**: tras el ejercicio de AWS (§11, ya desmontado) la API corre en Hetzner con la imagen de `ghcr.io`, y el workflow ejecuta los 195 tests antes de publicarla. *(2026-10-13)* Nivel 3 empezado: 3 tests contra MySQL real en 8.0.45 y 8.4 (§9 ter). *(2026-10-18)* El despliegue es automatico (job `deploy` por SSH, por SHA del commit) y el nivel 3 corre en la CI. *(2026-10-18)* **Borrado lógico de artículos** (columna `enabled`, añadida a mano en Aiven) y **cancelar una venta repone el stock**, esté el artículo activo o retirado: 200 tests + 24 de integración. Lo que queda: dos tests de nivel 3 (bloqueo optimista y collation), la venta sin `nameproducto` y el microservicio de IA.
+(§9 bis). **El paso 14 se cerró el 2026-10-12**: tras el ejercicio de AWS (§11, ya desmontado) la API corre en Hetzner con la imagen de `ghcr.io`, y el workflow ejecuta los 195 tests antes de publicarla. *(2026-10-13)* Nivel 3 empezado: 3 tests contra MySQL real en 8.0.45 y 8.4 (§9 ter). *(2026-10-18)* El despliegue es automatico (job `deploy` por SSH, por SHA del commit) y el nivel 3 corre en la CI. *(2026-10-18)* **Borrado lógico de artículos** (columna `enabled`, añadida a mano en Aiven) y **cancelar una venta repone el stock**, esté el artículo activo o retirado: 200 tests + 24 de integración. *(2026-11-28)* **La base pasa a Postgres 18.7** en el VPS (Aiven apaga su MySQL); collation con 7 tests; la venta sin `nameproducto` se cancela con el nombre del artículo; revisión de fondo del borrado lógico: usuarios borrados que seguían visibles y con token válido, ventas de retirados y la lista de ventas que un NULL tumbaba, arreglados. **202 tests + 36 de integración.** Lo que queda: el test del bloqueo optimista y el microservicio de IA.
 
 | Paso | Qué falta | Ficheros vacíos |
 |---|---|---|

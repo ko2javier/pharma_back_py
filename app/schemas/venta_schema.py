@@ -1,5 +1,6 @@
 # app/schemas/venta_schema.py
 from datetime import date, time
+from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,7 +34,12 @@ class VentaOut(BaseModel):
     hora: time
     username: str
     dnicliente: str
-    nameproducto: str
+    # ANTES (hasta el 2026-11-28): nameproducto: str
+    # La columna admite NULL (ventas del Java). Con str obligatorio, UNA venta
+    # sin nombre tumbaba GET /ventas/all entero con un 500 al serializar --
+    # justo la pantalla desde la que se cancela, que desde el 28/11 si sabe
+    # cancelarla (usa el nombre del articulo). Lo encontro el revisor.
+    nameproducto: Optional[str] = None
     cantidad: int
     importe: float
     codigo: str

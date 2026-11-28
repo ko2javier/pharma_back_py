@@ -29,7 +29,23 @@ class VentaService:
         return await VentaRepository.find_by_username(session, username)
 
     @staticmethod
+    async def _exigir_articulo_activo(session: AsyncSession, codigo: str) -> None:
+        """NUEVO (2026-11-28). 404 si el codigo no es de un articulo ACTIVO.
+
+        Antes no se comprobaba nada: la FK fk_articulos_ventas solo exige que
+        el codigo exista en articulos, y el de un retirado existe (sigue
+        ocupado a proposito). Se podia vender un articulo que no sale en
+        ningun listado -- 200 al registrar y 404 en el updateStock que el
+        carrito manda despues. Lo encontro el revisor; decidido por Jabier el
+        28/11: 404, como el resto de endpoints sobre un retirado. En el Java no
+        podia pasar porque retirar borraba la fila.
+        """
+        if not await ArticuloRepository.find_by_codigo(session, codigo):
+            raise ResourceNotFoundException(f"Artículo no encontrado: {codigo}")
+
+    @staticmethod
     async def registrar_venta(session: AsyncSession, username: str, venta_dto: VentaCreate) -> Ventas:
+        await VentaService._exigir_articulo_activo(session, venta_dto.codigo)
         nueva_venta = Ventas(
             fecha=date.today(),
             hora=datetime.now().time(),
@@ -49,6 +65,9 @@ class VentaService:
     async def registrar_ventas(session: AsyncSession, username: str, ventas_dto: list[VentaCreate]) -> list[Ventas]:
         nuevas_ventas = []
         for dto in ventas_dto:
+            # Dentro del bucle y antes del commit: si un codigo del lote da 404,
+            # no se guarda ninguna venta del lote (la sesion sale sin commit).
+            await VentaService._exigir_articulo_activo(session, dto.codigo)
             venta = Ventas(
                 fecha=date.today(),
                 hora=datetime.now().time(),
@@ -120,8 +139,20 @@ class VentaService:
         articulo.cantidad += venta_original.cantidad
 
         # 2. Copiamos los datos de la venta al registro de cancelación
+        #
+        # ANTES (hasta el 2026-11-28):
+        #     nombre_producto=venta_original.nameproducto,
+        # ventas.nameproducto admite NULL y ventas_canceladas.nombre_producto
+        # no: una venta sin nombre no se podía cancelar (not_null_violation ->
+        # 500, y nada se escribía). Decidido por Jabier el 28/11: se usa el
+        # nombre del artículo, que ya está cargado arriba para reponer el stock
+        # y existe siempre (la FK lo garantiza, aunque esté retirado). Con
+        # strip(), una cadena vacía o de espacios cuenta como sin nombre: tampoco
+        # es un nombre (el revisor vio que con un "or" a secas se guardaba '   ').
+        # Si hay nombre, se guarda tal cual, sin recortarlo.
+        tiene_nombre = bool((venta_original.nameproducto or "").strip())
         cancelacion = VentaCancelada(
-            nombre_producto=venta_original.nameproducto,
+            nombre_producto=venta_original.nameproducto if tiene_nombre else articulo.nombre,
             cantidad=venta_original.cantidad,
             importe=venta_original.importe,
             responsable=username_responsable,
