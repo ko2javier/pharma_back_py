@@ -18,6 +18,15 @@
 # autenticarse, hay que ponerlo publico a mano una vez (Packages -> package
 # settings -> change visibility).
 #
+# Como se baja la imagen el servidor (cambio del 12/12/2026): el paquete es
+# PRIVADO. ANTES el VPS tenia un `docker login ghcr.io` hecho una vez y
+# guardado en ~/.docker/config.json, compartido por todos los repos. El
+# 07/12/2026 el `docker logout` del workflow de payroll-insights borro esa
+# credencial y el pull de aqui fallo con "unauthorized". AHORA cada despliegue
+# se loguea con SU propio GITHUB_TOKEN (caduca al acabar el job) en un
+# DOCKER_CONFIG temporal que se borra al terminar: no queda nada en el
+# servidor y ningun repo puede romper a otro.
+#
 # Desde el 2026-10-18 tambien DESPLIEGA: el ultimo job entra por SSH en el VPS
 # y pone la imagen recien publicada en produccion. Un push a master llega a
 # produccion -- por eso el repo esta en REPOS_QUE_DESPLIEGAN de guard_push.py.
@@ -210,6 +219,12 @@ jobs:
     needs: build-and-push
     runs-on: ubuntu-latest
 
+    # Solo leer: GITHUB_TOKEN necesita packages: read para bajar la imagen
+    # privada desde el servidor.
+    permissions:
+      contents: read
+      packages: read
+
     # Dos push seguidos no despliegan a la vez: el segundo espera a que
     # termine el primero, en vez de pisarle el contenedor a medias.
     concurrency:
@@ -219,7 +234,13 @@ jobs:
     steps:
       - name: Desplegar en el VPS
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          # Pasa las dos variables de arriba al script remoto (no se pegan en
+          # el texto del script).
+          envs: GHCR_USER,GHCR_TOKEN
           # Los mismos tres nombres que usan los demas repos del VPS. La llave
           # es propia de este repo (comentario gha-pharma_back_py en el
           # authorized_keys del servidor): se puede revocar sin tocar las otras.
@@ -238,6 +259,14 @@ jobs:
             set -e
             cd ~/apps/pharma-py
             export IMAGE_TAG=${{ github.sha }}
+
+            # Login propio de este despliegue, en un directorio de config
+            # temporal (ver cabecera). El plugin de compose sigue
+            # encontrandose: vive en /usr/libexec/docker/cli-plugins.
+            export DOCKER_CONFIG="$(mktemp -d)"
+            trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
             docker compose pull app
             docker compose up -d app
 
