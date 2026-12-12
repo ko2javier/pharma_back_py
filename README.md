@@ -13,6 +13,12 @@ Aiven's free MySQL plan, which Aiven retired (shutdown and deletion on 2026-12-2
 data now lives in a PostgreSQL container on the same VPS, reached over an internal Docker
 network with no published port — see [Moving from MySQL to PostgreSQL](#moving-from-mysql-to-postgresql).
 
+**Business events, published through a transactional outbox (December 2026).** Every sale,
+cancellation, stock change and article change also writes an event to an `outbox` table in the
+same database transaction; a background loop inside the API sends them to Kafka in order. If
+Kafka is down, sales keep working and the events wait. They are consumed by
+[`pharma_events_worker_py`](https://github.com/ko2javier/pharma_events_worker_py).
+
 ## Why
 
 The Java backend works. This is not a rescue project — it is a deliberate port, written to
@@ -32,6 +38,7 @@ than quietly introduced.
 | JWT | `PyJWT` | `jjwt` |
 | Password hashing | `bcrypt` | `BCryptPasswordEncoder` |
 | Async HTTP client | `httpx` | `RestTemplate` |
+| Event publishing (Kafka producer) | `aiokafka` | — (new: the Java never published events) |
 
 Python 3.14. Every version pinned in `requirements.txt` — there is no
 `spring-boot-starter-parent` here to decide them for you.
@@ -53,9 +60,16 @@ Python 3.14. Every version pinned in `requirements.txt` — there is no
   `user_repository.py`, `user_service.py`, `user_controller.py`. The idiomatic short form
   (`schemas/user.py`) was rejected on purpose: three tabs named `user.py` are
   indistinguishable in an editor.
-- **`app/models/__init__.py` imports all six entities by hand.** SQLAlchemy has no
+- **`app/models/__init__.py` imports all seven entities by hand.** SQLAlchemy has no
   classpath scan: a table that nobody imported does not exist in `Base.metadata`, and
   Alembic would happily generate a migration dropping it.
+- **Events can be duplicated, never lost.** An outbox row is marked as sent only after Kafka
+  acknowledges it (`acks=all`). A crash in between re-sends the same `event_id`, which the
+  consumer ignores. The opposite order would lose events without anyone noticing.
+- **Permissions are enforced by the API, not by hidden buttons.** The Java restricted only the
+  audit log: any valid token could call everything else, and the frontend just hid what each
+  role should not use. Since December 2026 the API enforces those rules, and a test fails if a
+  route gains or loses a restriction (`tests/test_permisos_por_rol.py`).
 
 ## Running it locally
 
@@ -89,8 +103,8 @@ app at startup naming the variable, instead of failing later with something cryp
 ## Tests
 
 ```bash
-pytest -q                 # 202 tests, ~6 s, no network and no database
-pytest -m integration     # against a real PostgreSQL in Docker (Testcontainers), ~15 s
+pytest -q                 # 275 tests, ~8 s, no network and no database
+pytest -m integration     # 49 tests against real PostgreSQL and Kafka in Docker (Testcontainers), ~45 s
 ```
 
 Every external boundary is mocked in the default run: it never opens a connection to
@@ -122,8 +136,8 @@ Every push to `master` goes to production through `.github/workflows/deploy.yml`
 nothing reaches the server without passing both test suites:
 
 ```
-push ──┬──▶ tests         202 unit and contract tests, mocked database
-       └──▶ integration   real PostgreSQL 18.7 via Testcontainers
+push ──┬──▶ tests         275 unit and contract tests, mocked database
+       └──▶ integration   real PostgreSQL 18.7 and Kafka 3.7 via Testcontainers
                  │  both must pass
                  ▼
             build-and-push   image to ghcr.io, tagged `latest` and the commit SHA
