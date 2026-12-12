@@ -236,3 +236,147 @@ async def test_borrar_un_articulo_lo_retira_y_no_lo_borra(sesion, repo):
     assert articulo.enabled is False
     sesion.commit.assert_awaited_once()
     sesion.delete.assert_not_called()
+
+
+# -------------------------------------------------------------------------
+# NUEVO (2026-12-12): eventos de la outbox. Cada operacion deja su evento en
+# la sesion (session.add) ANTES del commit; la sesion es falsa, asi que se
+# leen las filas Outbox que se le anadieron.
+# -------------------------------------------------------------------------
+def _eventos(sesion):
+    return [c.args[0] for c in sesion.add.call_args_list]
+
+
+async def test_update_stock_emite_un_stock_changed_por_articulo_con_motivo_venta(sesion, repo):
+    repo["find_by_codigo"].return_value = construir_articulo(cantidad=50)
+
+    await ArticuloService.update_stock_batch(
+        sesion, [ArticuloUpdate(codigo="8470001234567", cantidad_vendida=3)], "vendedor7", "10.0.0.5"
+    )
+
+    (evento,) = _eventos(sesion)
+    assert evento.event_type == "stock.changed"
+    assert evento.clave == "8470001234567"
+    assert evento.sobre["username"] == "vendedor7"
+    assert evento.sobre["client_ip"] == "10.0.0.5"
+    assert evento.sobre["data"] == {
+        "codigo": "8470001234567", "cantidad_anterior": 50, "cantidad_nueva": 47, "motivo": "venta",
+    }
+
+
+async def test_update_stock_sin_stock_suficiente_no_deja_eventos_ni_commit(sesion, repo):
+    repo["find_by_codigo"].return_value = construir_articulo(cantidad=2)
+
+    with pytest.raises(InsufficientStockException):
+        await ArticuloService.update_stock_batch(
+            sesion, [ArticuloUpdate(codigo="8470001234567", cantidad_vendida=5)]
+        )
+
+    assert _eventos(sesion) == []
+    sesion.commit.assert_not_awaited()
+
+
+async def test_update_item_solo_cantidad_emite_solo_stock_changed_ajuste(sesion, repo):
+    repo["find_by_codigo"].return_value = construir_articulo(cantidad=50, precio=12.95)
+
+    await ArticuloService.update_item(
+        sesion, ArticuloUpdate(codigo="8470001234567", cantidad=60, precio=12.95), "jefe", "10.0.0.9"
+    )
+
+    (evento,) = _eventos(sesion)
+    assert evento.event_type == "stock.changed"
+    assert evento.clave == "8470001234567"
+    assert evento.sobre["data"] == {
+        "codigo": "8470001234567", "cantidad_anterior": 50, "cantidad_nueva": 60, "motivo": "ajuste",
+    }
+
+
+async def test_update_item_solo_precio_emite_solo_article_updated(sesion, repo):
+    repo["find_by_codigo"].return_value = construir_articulo(id=7, cantidad=50, precio=12.95)
+
+    await ArticuloService.update_item(
+        sesion, ArticuloUpdate(codigo="8470001234567", cantidad=50, precio=9.5), "jefe", "10.0.0.9"
+    )
+
+    (evento,) = _eventos(sesion)
+    assert evento.event_type == "article.updated"
+    assert evento.clave == "8470001234567"
+    assert evento.sobre["data"] == {"id": 7, "codigo": "8470001234567", "precio": 9.5}
+
+
+async def test_update_item_cantidad_y_precio_emite_los_dos(sesion, repo):
+    repo["find_by_codigo"].return_value = construir_articulo(cantidad=50, precio=12.95)
+
+    await ArticuloService.update_item(
+        sesion, ArticuloUpdate(codigo="8470001234567", cantidad=10, precio=1.0)
+    )
+
+    assert sorted(e.event_type for e in _eventos(sesion)) == ["article.updated", "stock.changed"]
+
+
+async def test_update_item_sin_cambios_no_emite_nada(sesion, repo):
+    """Si se emitiera "ajuste" aunque la cantidad sea la misma, el panel del
+    worker apuntaria un ajuste que nunca ocurrio."""
+    repo["find_by_codigo"].return_value = construir_articulo(cantidad=50, precio=12.95)
+
+    await ArticuloService.update_item(
+        sesion, ArticuloUpdate(codigo="8470001234567", cantidad=50, precio=12.95)
+    )
+
+    assert _eventos(sesion) == []
+    sesion.commit.assert_awaited_once()
+
+
+async def test_insertar_emite_article_created_con_el_codigo_generado(sesion, repo):
+    repo["codigo_en_uso"].return_value = False
+
+    async def _guardar(session, articulo):
+        articulo.id = 11  # lo que haria el flush real
+        return articulo
+
+    repo["save"].side_effect = _guardar
+    dto = ArticuloCreate(nombre="Nolotil", categoria="Analgesico", precio=4.5, cantidad=20)
+
+    nuevo = await ArticuloService.insertar_articulo(sesion, dto, "jefe", "10.0.0.9")
+
+    (evento,) = _eventos(sesion)
+    assert evento.event_type == "article.created"
+    assert evento.clave == nuevo.codigo
+    assert evento.sobre["data"] == {
+        "id": 11, "codigo": nuevo.codigo, "nombre": "Nolotil", "categoria": "Analgesico",
+        "precio": 4.5, "cantidad": 20,
+    }
+
+
+async def test_borrar_emite_article_retired(sesion, repo):
+    repo["find_by_id"].return_value = construir_articulo(id=7, nombre="Nolotil")
+
+    await ArticuloService.delete_articulo_by_id(sesion, 7, "jefe", "10.0.0.9")
+
+    (evento,) = _eventos(sesion)
+    assert evento.event_type == "article.retired"
+    assert evento.clave == "8470001234567"
+    assert evento.sobre["data"] == {"id": 7, "codigo": "8470001234567", "nombre": "Nolotil"}
+
+
+async def test_borrar_un_inexistente_no_emite_evento(sesion, repo):
+    repo["find_by_id"].return_value = None
+
+    with pytest.raises(ResourceNotFoundException):
+        await ArticuloService.delete_articulo_by_id(sesion, 999)
+
+    assert _eventos(sesion) == []
+
+
+async def test_vincular_aemps_emite_article_aemps_linked(sesion, repo):
+    repo["find_by_id"].return_value = construir_articulo(id=7)
+
+    await ArticuloService.link_aemps(sesion, 7, "67031", "Kern Pharma", "jefe", "10.0.0.9")
+
+    (evento,) = _eventos(sesion)
+    assert evento.event_type == "article.aemps_linked"
+    assert evento.clave == "8470001234567"
+    assert evento.sobre["username"] == "jefe"
+    assert evento.sobre["data"] == {
+        "id": 7, "codigo": "8470001234567", "aemps_code": "67031", "laboratorio": "Kern Pharma",
+    }

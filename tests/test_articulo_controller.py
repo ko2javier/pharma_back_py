@@ -354,3 +354,40 @@ async def test_vincular_aemps_en_articulo_inexistente_da_404(client, autenticar,
     r = await client.patch("/articulos/999/aemps", json={"aempsCode": "1"})
 
     assert r.status_code == 404
+
+
+# -------------------------------------------------------------------------
+# NUEVO (2026-12-12): los tres endpoints que no sabian quien llamaba ahora
+# pasan usuario e IP al service (los necesita el evento de la outbox).
+# -------------------------------------------------------------------------
+async def test_update_stock_pasa_usuario_e_ip_al_service(client, autenticar, servicio):
+    autenticar(username="vendedor7")
+    servicio["update_stock_batch"].return_value = [construir_articulo()]
+
+    await client.put("/articulos/updateStock", json=[{"codigo": "8470001234567", "cantidadVendida": 1}])
+
+    args = servicio["update_stock_batch"].await_args.args
+    assert args[2] == "vendedor7"
+    assert args[3]  # la IP: en los tests es la del cliente falso, nunca vacia
+
+
+async def test_update_item_pasa_usuario_e_ip_al_service(client, autenticar, servicio):
+    autenticar(permiso="ADMIN", username="jefe")
+    servicio["update_item"].return_value = construir_articulo()
+
+    await client.put("/articulos/updateItem", json={"codigo": "8470001234567", "cantidad": 1, "precio": 1.0})
+
+    args = servicio["update_item"].await_args.args
+    assert args[2] == "jefe"
+    assert args[3]
+
+
+async def test_vincular_aemps_pasa_usuario_e_ip_al_service(client, autenticar, servicio):
+    autenticar(username="jefe")
+    servicio["link_aemps"].return_value = construir_articulo()
+
+    await client.patch("/articulos/1/aemps", json={"aempsCode": "67031", "laboratorio": "Kern"})
+
+    args = servicio["link_aemps"].await_args.args
+    assert args[4] == "jefe"
+    assert args[5]

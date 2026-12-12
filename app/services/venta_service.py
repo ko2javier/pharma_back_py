@@ -126,8 +126,12 @@ class VentaService:
         await session.commit()
         return nuevas_ventas
 
+    # ANTES (hasta el 12/12/2026): async def cancelar_venta(session, id_venta, username_responsable)
+    # Ahora recibe tambien quien lo pide (token) y su IP, para los eventos.
+    # No es lo mismo que username_responsable, que es quien FIRMA la cancelacion.
     @staticmethod
-    async def cancelar_venta(session: AsyncSession, id_venta: int, username_responsable: str) -> None:
+    async def cancelar_venta(session: AsyncSession, id_venta: int, username_responsable: str,
+                             username: str = "unknown", client_ip: str = "unknown") -> None:
         """
         Equivalente a @Transactional. El AsyncSession de SQLAlchemy maneja la transacción:
         si algo falla antes del commit(), las dos escrituras se deshacen juntas.
@@ -177,6 +181,7 @@ class VentaService:
                 f"La venta {id_venta} apunta al código {venta_original.codigo}, "
                 f"que no está en articulos"
             )
+        cantidad_anterior = articulo.cantidad
         articulo.cantidad += venta_original.cantidad
 
         # 2. Copiamos los datos de la venta al registro de cancelación
@@ -192,8 +197,9 @@ class VentaService:
         # es un nombre (el revisor vio que con un "or" a secas se guardaba '   ').
         # Si hay nombre, se guarda tal cual, sin recortarlo.
         tiene_nombre = bool((venta_original.nameproducto or "").strip())
+        nombre_producto = venta_original.nameproducto if tiene_nombre else articulo.nombre
         cancelacion = VentaCancelada(
-            nombre_producto=venta_original.nameproducto if tiene_nombre else articulo.nombre,
+            nombre_producto=nombre_producto,
             cantidad=venta_original.cantidad,
             importe=venta_original.importe,
             responsable=username_responsable,
@@ -207,5 +213,39 @@ class VentaService:
         # 4. Eliminamos la venta de la tabla principal
         await VentaRepository.delete(session, venta_original)
 
-        # 5. Confirmamos las tres operaciones en la misma transacción
+        # NUEVO (2026-12-12): los dos eventos, ANTES del commit para que se
+        # guarden con la cancelacion o no se guarde nada.
+        # sale.cancelled va SIN ticket_id: la tabla ventas no lo guarda, asi que
+        # no se puede dar el de la venta original. El worker no lo pide aqui
+        # (proyecciones.py:56-71 solo usa venta_id).
+        OutboxService.anadir(
+            session,
+            event_type="sale.cancelled",
+            clave=venta_original.codigo,
+            username=username,
+            client_ip=client_ip,
+            data={
+                "venta_id": venta_original.id,
+                "codigo": venta_original.codigo,
+                "nameproducto": nombre_producto,
+                "cantidad": venta_original.cantidad,
+                "importe": venta_original.importe,
+                "responsable": username_responsable,
+            },
+        )
+        OutboxService.anadir(
+            session,
+            event_type="stock.changed",
+            clave=articulo.codigo,
+            username=username,
+            client_ip=client_ip,
+            data={
+                "codigo": articulo.codigo,
+                "cantidad_anterior": cantidad_anterior,
+                "cantidad_nueva": articulo.cantidad,
+                "motivo": "cancelacion",
+            },
+        )
+
+        # 5. Confirmamos las tres operaciones (y los eventos) en la misma transacción
         await session.commit()

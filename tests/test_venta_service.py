@@ -279,3 +279,48 @@ async def test_si_una_linea_da_404_no_se_confirma_nada(sesion, repo):
         await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO, VENTA_DTO], "1.1.1.1")
 
     sesion.commit.assert_not_awaited()
+
+
+# -------------------------------------------------------------------------
+# NUEVO (2026-12-12): cancelar_venta deja sale.cancelled + stock.changed
+# -------------------------------------------------------------------------
+async def test_cancelar_emite_sale_cancelled_y_stock_changed_con_cantidades_absolutas(sesion, repo):
+    repo["find_by_id"].return_value = construir_venta(id=42, nameproducto="Nolotil", cantidad=3, importe=15.0)
+    # El articulo tiene 50 antes de reponer: 50 -> 53.
+
+    await VentaService.cancelar_venta(sesion, 42, "el_jefe", "admin1", "10.0.0.5")
+
+    eventos = [c.args[0] for c in sesion.add.call_args_list]
+    por_tipo = {e.event_type: e for e in eventos}
+    assert sorted(por_tipo) == ["sale.cancelled", "stock.changed"]
+    assert all(e.clave == "8470001234567" for e in eventos)
+    assert all(e.sobre["username"] == "admin1" for e in eventos)  # quien lo pide, no el responsable
+    assert por_tipo["sale.cancelled"].sobre["data"] == {
+        "venta_id": 42, "codigo": "8470001234567", "nameproducto": "Nolotil",
+        "cantidad": 3, "importe": 15.0, "responsable": "el_jefe",
+    }
+    assert por_tipo["stock.changed"].sobre["data"] == {
+        "codigo": "8470001234567", "cantidad_anterior": 50, "cantidad_nueva": 53, "motivo": "cancelacion",
+    }
+
+
+async def test_cancelar_una_venta_inexistente_no_deja_eventos(sesion, repo):
+    repo["find_by_id"].return_value = None
+
+    with pytest.raises(ResourceNotFoundException):
+        await VentaService.cancelar_venta(sesion, 999, "el_jefe")
+
+    sesion.add.assert_not_called()
+
+
+async def test_los_eventos_de_cancelar_se_anaden_antes_del_commit(sesion, repo):
+    """Si el commit fuera antes, la cancelacion quedaria hecha y sin evento:
+    el worker nunca se enteraria."""
+    repo["find_by_id"].return_value = construir_venta(id=42)
+    orden = []
+    sesion.add.side_effect = lambda fila: orden.append("add")
+    sesion.commit.side_effect = lambda: orden.append("commit")
+
+    await VentaService.cancelar_venta(sesion, 42, "el_jefe")
+
+    assert orden == ["add", "add", "commit"]

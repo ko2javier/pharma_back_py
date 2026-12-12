@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.articulo_model import Articulos
 from app.repositories.articulo_repository import ArticuloRepository
 from app.schemas.articulo_schema import ArticuloCreate, ArticuloUpdate
+from app.services.outbox_service import OutboxService
 
 # Las excepciones del paso 8. Sustituyen a los ValueError que había aquí: el
 # servicio ya no tiene que pensar en códigos HTTP (no sabe nada de HTTP, igual
@@ -20,6 +21,28 @@ from app.exceptions.custom import (
 class ArticuloService:
 
     @staticmethod
+    def _evento_stock(session: AsyncSession, articulo: Articulos, anterior: int, motivo: str,
+                      username: str, client_ip: str) -> None:
+        """NUEVO (2026-12-12). Anade un stock.changed a la outbox, sin commit.
+
+        Las cantidades son ABSOLUTAS (antes y despues), no un delta: si un
+        evento se pierde o llega tarde, el siguiente deja el stock bien igual.
+        """
+        OutboxService.anadir(
+            session,
+            event_type="stock.changed",
+            clave=articulo.codigo,
+            username=username,
+            client_ip=client_ip,
+            data={
+                "codigo": articulo.codigo,
+                "cantidad_anterior": anterior,
+                "cantidad_nueva": articulo.cantidad,
+                "motivo": motivo,
+            },
+        )
+
+    @staticmethod
     async def get_all(session: AsyncSession) -> Sequence[Articulos]:
         return await ArticuloRepository.find_all(session)
 
@@ -27,8 +50,11 @@ class ArticuloService:
     async def search_by_keyword(session: AsyncSession, keyword: str) -> Sequence[Articulos]:
         return await ArticuloRepository.find_by_nombre_containing(session, keyword)
 
+    # ANTES (hasta el 12/12/2026): async def update_stock_batch(session, updates)
+    # Ahora recibe tambien quien llama y su IP, que van en el sobre del evento.
     @staticmethod
-    async def update_stock_batch(session: AsyncSession, updates: list[ArticuloUpdate]) -> list[Articulos]:
+    async def update_stock_batch(session: AsyncSession, updates: list[ArticuloUpdate],
+                                 username: str = "unknown", client_ip: str = "unknown") -> list[Articulos]:
         """
         Equivalente al @Transactional.
         En FastAPI con SQLAlchemy, la sesión ya es una transacción abierta.
@@ -56,21 +82,48 @@ class ArticuloService:
                     f"quedan {articulo.cantidad} y se piden {update.cantidad_vendida}"
                 )
 
+            anterior = articulo.cantidad
             articulo.cantidad -= update.cantidad_vendida
+            # NUEVO (2026-12-12): un stock.changed por articulo, en el mismo
+            # commit que el descuento. Motivo "venta" porque esta puerta solo la
+            # llama el carrito (ver el comentario del endpoint).
+            ArticuloService._evento_stock(session, articulo, anterior, "venta", username, client_ip)
             articulos_actualizados.append(articulo)
 
         await session.commit()
         return articulos_actualizados
 
+    # ANTES (hasta el 12/12/2026): async def update_item(session, cambios)
+    # Ahora recibe tambien quien llama y su IP, para los eventos.
     @staticmethod
-    async def update_item(session: AsyncSession, cambios: ArticuloUpdate) -> Articulos:
+    async def update_item(session: AsyncSession, cambios: ArticuloUpdate,
+                          username: str = "unknown", client_ip: str = "unknown") -> Articulos:
         articulo = await ArticuloRepository.find_by_codigo(session, cambios.codigo)
         if not articulo:
             # OBSOLETO: raise ValueError(f"Artículo no encontrado: {cambios.codigo}")
             raise ResourceNotFoundException(f"Artículo no encontrado: {cambios.codigo}")
 
+        # NUEVO (2026-12-12): guardamos lo de antes para saber que cambio de
+        # verdad. Si el formulario manda lo mismo que ya habia, no hay evento.
+        cantidad_anterior = articulo.cantidad
+        precio_anterior = articulo.precio
+
         articulo.cantidad = cambios.cantidad
         articulo.precio = cambios.precio
+
+        if articulo.cantidad != cantidad_anterior:
+            ArticuloService._evento_stock(session, articulo, cantidad_anterior, "ajuste", username, client_ip)
+        # Solo el precio: es lo unico de article.updated que este endpoint
+        # cambia (nombre y categoria llegan en el DTO pero no se aplican).
+        if articulo.precio != precio_anterior:
+            OutboxService.anadir(
+                session,
+                event_type="article.updated",
+                clave=articulo.codigo,
+                username=username,
+                client_ip=client_ip,
+                data={"id": articulo.id, "codigo": articulo.codigo, "precio": articulo.precio},
+            )
 
         await session.commit()
         return articulo
@@ -94,8 +147,11 @@ class ArticuloService:
             if not await ArticuloRepository.codigo_en_uso(session, codigo):
                 return codigo
 
+    # ANTES (hasta el 12/12/2026): async def insertar_articulo(session, insert_dto)
+    # Ahora recibe tambien quien llama y su IP, para el evento.
     @staticmethod
-    async def insertar_articulo(session: AsyncSession, insert_dto: ArticuloCreate) -> Articulos:
+    async def insertar_articulo(session: AsyncSession, insert_dto: ArticuloCreate,
+                                username: str = "unknown", client_ip: str = "unknown") -> Articulos:
         codigo = await ArticuloService._generar_codigo_unico(session)
 
         nuevo_articulo = Articulos(
@@ -108,7 +164,24 @@ class ArticuloService:
             laboratorio=insert_dto.laboratorio
         )
 
+        # save() hace flush: nuevo_articulo.id ya existe para el evento.
         await ArticuloRepository.save(session, nuevo_articulo)
+        # NUEVO (2026-12-12): la cantidad inicial va aqui dentro, no en un stock.changed.
+        OutboxService.anadir(
+            session,
+            event_type="article.created",
+            clave=nuevo_articulo.codigo,
+            username=username,
+            client_ip=client_ip,
+            data={
+                "id": nuevo_articulo.id,
+                "codigo": nuevo_articulo.codigo,
+                "nombre": nuevo_articulo.nombre,
+                "categoria": nuevo_articulo.categoria,
+                "precio": nuevo_articulo.precio,
+                "cantidad": nuevo_articulo.cantidad,
+            },
+        )
         await session.commit()
         return nuevo_articulo
 
@@ -116,8 +189,11 @@ class ArticuloService:
     async def get_by_id(session: AsyncSession, articulo_id: int) -> Articulos | None:
         return await ArticuloRepository.find_by_id(session, articulo_id)
 
+    # ANTES (hasta el 12/12/2026): async def delete_articulo_by_id(session, articulo_id)
+    # Ahora recibe tambien quien llama y su IP, para el evento.
     @staticmethod
-    async def delete_articulo_by_id(session: AsyncSession, articulo_id: int) -> None:
+    async def delete_articulo_by_id(session: AsyncSession, articulo_id: int,
+                                    username: str = "unknown", client_ip: str = "unknown") -> None:
         """Borrado logico: pone enabled=False, no hace un DELETE fisico.
 
         Igual que delete_user_by_id. El DELETE de verdad se llevaba todas las
@@ -140,10 +216,22 @@ class ArticuloService:
             raise ResourceNotFoundException(f"Artículo no encontrado con id: {articulo_id}")
 
         articulo.enabled = False
+        # NUEVO (2026-12-12): article.retired (borrado logico), en el mismo commit.
+        OutboxService.anadir(
+            session,
+            event_type="article.retired",
+            clave=articulo.codigo,
+            username=username,
+            client_ip=client_ip,
+            data={"id": articulo.id, "codigo": articulo.codigo, "nombre": articulo.nombre},
+        )
         await session.commit()
 
+    # ANTES (hasta el 12/12/2026): async def link_aemps(session, articulo_id, aemps_code, laboratorio)
+    # Ahora recibe tambien quien llama y su IP, para el evento.
     @staticmethod
-    async def link_aemps(session: AsyncSession, articulo_id: int, aemps_code: str, laboratorio: str) -> Articulos:
+    async def link_aemps(session: AsyncSession, articulo_id: int, aemps_code: str, laboratorio: str,
+                         username: str = "unknown", client_ip: str = "unknown") -> Articulos:
         articulo = await ArticuloRepository.find_by_id(session, articulo_id)
         if not articulo:
             # OBSOLETO: raise ValueError(f"Artículo no encontrado con id: {articulo_id}")
@@ -151,6 +239,21 @@ class ArticuloService:
 
         articulo.aemps_code = aemps_code
         articulo.laboratorio = laboratorio
+
+        # NUEVO (2026-12-12): article.aemps_linked, en el mismo commit.
+        OutboxService.anadir(
+            session,
+            event_type="article.aemps_linked",
+            clave=articulo.codigo,
+            username=username,
+            client_ip=client_ip,
+            data={
+                "id": articulo.id,
+                "codigo": articulo.codigo,
+                "aemps_code": aemps_code,
+                "laboratorio": laboratorio,
+            },
+        )
 
         await session.commit()
         return articulo

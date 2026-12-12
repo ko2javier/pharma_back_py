@@ -132,14 +132,16 @@ async def cancelar_venta(
     """Equivalente a ResponseEntity<Void> cancelarVenta(Integer, String)"""
     # Si la venta no existe, el service lanza ResourceNotFoundException -> 404 y
     # no se llega al log. El Java lanzaba RuntimeException y daba 500.
-    await VentaService.cancelar_venta(session, id, responsable)
+    # ANTES (hasta el 12/12/2026): await VentaService.cancelar_venta(session, id, responsable)
+    # Ahora el service recibe tambien quien lo pide y su IP, para los eventos.
+    ip_address = request.client.host if request.client else "unknown"
+    await VentaService.cancelar_venta(session, id, responsable, current_user.username, ip_address)
 
     # El log guarda current_user.username, NO el 'responsable' del query param.
     # Son dos cosas distintas a propósito: 'responsable' es quien FIRMA la
     # cancelación en el historial (y el cliente puede poner el nombre que quiera,
     # el Java tampoco lo valida), mientras el log es el rastro de quién la pidió
     # de verdad, sacado del token. Si alguien firma con otro nombre, aquí se ve.
-    ip_address = request.client.host if request.client else "unknown"
     await ActivityLogService.log(
         session, current_user.username, "CANCEL_SALE", f"id={id}", ip_address
     )

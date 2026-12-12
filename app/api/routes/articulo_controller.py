@@ -75,15 +75,29 @@ async def obtener_todos(session: AsyncSession = Depends(get_db)):
 #
 # De paso arregla una incoherencia: el MISMO "artículo no encontrado" salía como
 # 400 aquí (except ValueError) y como 404 en /updateItem.
+# ATENCION: esta puerta SOLO la llama el carrito, tras cobrar (carritocomponent.ts:186).
+# Por eso el evento stock.changed lleva motivo "venta". Si otra pantalla la usara
+# para otra cosa, el motivo seria mentira y el worker contaria mal.
+# ANTES (hasta el 12/12/2026): async def actualizar_stock_lote(updates, session)
+# Ahora pide usuario e IP (sin ellos el evento no sabe quien lo provoca).
 @router.put("/updateStock", response_model=list[ArticuloOut])
-async def actualizar_stock_lote(updates: list[ArticuloUpdate], session: AsyncSession = Depends(get_db)):
+async def actualizar_stock_lote(
+        request: Request,
+        updates: list[ArticuloUpdate],
+        session: AsyncSession = Depends(get_db),
+        current_user: Users = Depends(get_current_user),
+):
     # OBSOLETO:
     #     try:
     #         articulos_actualizados = await ArticuloService.update_stock_batch(session, updates)
     #         ...
     #     except ValueError as e:
     #         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    articulos_actualizados = await ArticuloService.update_stock_batch(session, updates)
+    # ANTES (hasta el 12/12/2026): update_stock_batch(session, updates)
+    ip_address = request.client.host if request.client else "unknown"
+    articulos_actualizados = await ArticuloService.update_stock_batch(
+        session, updates, current_user.username, ip_address
+    )
     if not articulos_actualizados:
         # Esto NO es el "no encontrado" del servicio: es el caso de que llegue
         # una lista vacía. El Java respondía igual (ResponseEntity.notFound()
@@ -95,13 +109,22 @@ async def actualizar_stock_lote(updates: list[ArticuloUpdate], session: AsyncSes
 # Desde el 12/12/2026 sólo ADMIN y SUPERADMIN: el front sólo muestra esto a ellos;
 # antes cualquier token válido podía llamarlo.
 @router.put("/updateItem", response_model=ArticuloOut, dependencies=[Depends(require_role("ADMIN", "SUPERADMIN"))])
-async def actualizar_articulo(cambios: ArticuloUpdate, session: AsyncSession = Depends(get_db)):
+# ANTES (hasta el 12/12/2026): async def actualizar_articulo(cambios, session)
+# Ahora pide usuario e IP para los eventos (el role de arriba se mantiene).
+async def actualizar_articulo(
+        request: Request,
+        cambios: ArticuloUpdate,
+        session: AsyncSession = Depends(get_db),
+        current_user: Users = Depends(get_current_user),
+):
     # OBSOLETO:
     #     try:
     #         ...
     #     except ValueError as e:
     #         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    return await ArticuloService.update_item(session, cambios)
+    # ANTES (hasta el 12/12/2026): return await ArticuloService.update_item(session, cambios)
+    ip_address = request.client.host if request.client else "unknown"
+    return await ArticuloService.update_item(session, cambios, current_user.username, ip_address)
 
 
 @router.post("/insert", response_model=ArticuloOut)
@@ -113,10 +136,14 @@ async def crear_articulo(
         # get_current_user devuelve la entidad, no el nombre (ver el import).
         current_user: Users = Depends(get_current_user)  # Reemplaza SecurityContextHolder
 ):
-    nuevo_articulo = await ArticuloService.insertar_articulo(session, insert_dto)
+    # ANTES (hasta el 12/12/2026): insertar_articulo(session, insert_dto)
+    # Ahora el service recibe tambien usuario e IP, para el evento article.created.
+    ip_address = request.client.host if request.client else "unknown"
+    nuevo_articulo = await ArticuloService.insertar_articulo(
+        session, insert_dto, current_user.username, ip_address
+    )
 
     # Activity Log
-    ip_address = request.client.host if request.client else "unknown"
     await ActivityLogService.log(
         session, current_user.username, "INSERT_PRODUCT", nuevo_articulo.nombre, ip_address
     )
@@ -156,9 +183,11 @@ async def eliminar_articulo(
     #         await ArticuloService.delete_articulo_by_id(session, id)
     #     except ValueError as e:
     #         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    await ArticuloService.delete_articulo_by_id(session, id)
-
+    # ANTES (hasta el 12/12/2026): delete_articulo_by_id(session, id)
+    # Ahora recibe usuario e IP para el evento article.retired.
     ip_address = request.client.host if request.client else "unknown"
+    await ArticuloService.delete_articulo_by_id(session, id, current_user.username, ip_address)
+
     await ActivityLogService.log(
         session, current_user.username, "DELETE_PRODUCT", nombre, ip_address
     )
@@ -168,10 +197,16 @@ async def eliminar_articulo(
 
 
 @router.patch("/{id}/aemps", response_model=ArticuloOut)
+# ANTES (hasta el 12/12/2026): la firma era (id, body, session), sin usuario ni IP.
+# Ahora los pide para el evento article.aemps_linked.
 async def vincular_aemps(
+        request: Request,
         id: int,
         body: ArticuloAempsLink,  # Usamos el DTO que creamos en lugar del Map genérico
-        session: AsyncSession = Depends(get_db)
+        session: AsyncSession = Depends(get_db),
+        current_user: Users = Depends(get_current_user),
 ):
-
-    return await ArticuloService.link_aemps(session, id, body.aemps_code, body.laboratorio)
+    ip_address = request.client.host if request.client else "unknown"
+    return await ArticuloService.link_aemps(
+        session, id, body.aemps_code, body.laboratorio, current_user.username, ip_address
+    )
