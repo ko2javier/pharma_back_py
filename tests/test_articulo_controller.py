@@ -391,3 +391,54 @@ async def test_vincular_aemps_pasa_usuario_e_ip_al_service(client, autenticar, s
     args = servicio["link_aemps"].await_args.args
     assert args[4] == "jefe"
     assert args[5]
+
+
+# -------------------------------------------------------------------------
+# Cantidades negativas: la API no se fia del front (12/12/2026)
+# -------------------------------------------------------------------------
+async def test_update_item_con_cantidad_negativa_da_422_y_no_llama_al_service(client, autenticar, servicio):
+    autenticar()
+
+    r = await client.put(
+        "/articulos/updateItem",
+        json={"codigo": "8470001234567", "cantidad": -1, "precio": 1.0},
+    )
+
+    assert r.status_code == 422
+    servicio["update_item"].assert_not_called()
+
+
+async def test_update_item_con_cantidad_cero_sigue_dando_200(client, autenticar, servicio):
+    autenticar()
+    servicio["update_item"].return_value = construir_articulo(cantidad=0)
+
+    r = await client.put(
+        "/articulos/updateItem",
+        json={"codigo": "8470001234567", "cantidad": 0, "precio": 1.0},
+    )
+
+    assert r.status_code == 200
+
+
+async def test_update_stock_con_cantidad_vendida_negativa_da_422_y_no_llama_al_service(client, autenticar, servicio):
+    autenticar()
+
+    r = await client.put(
+        "/articulos/updateStock",
+        json=[{"codigo": "8470001234567", "cantidadVendida": -1}],
+    )
+
+    assert r.status_code == 422
+    servicio["update_stock_batch"].assert_not_called()
+
+
+async def test_insertar_con_cantidad_negativa_da_422_y_no_llama_al_service(client, autenticar, servicio):
+    autenticar()
+
+    r = await client.post(
+        "/articulos/insert",
+        json={"nombre": "X", "categoria": "Y", "precio": 1.0, "cantidad": -1},
+    )
+
+    assert r.status_code == 422
+    servicio["insertar_articulo"].assert_not_called()

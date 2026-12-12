@@ -15,7 +15,11 @@ class ArticuloCreate(BaseModel):
     nombre: str = Field(examples=["Ibuprofeno 600mg"])
     categoria: str = Field(examples=["Antiinflamatorio"])
     precio: float = Field(examples=[12.95], description="Precio de venta al publico (EUR)")
-    cantidad: int = Field(examples=[50], description="Unidades disponibles en stock")
+    # ANTES (hasta el 12/12/2026):
+    # cantidad: int = Field(examples=[50], description="Unidades disponibles en stock")
+    # POR QUE ge=0: sin cota se podia dar de alta un articulo con stock negativo;
+    # el front lo impide, pero la API no debe fiarse del front (devuelve 422).
+    cantidad: int = Field(ge=0, examples=[50], description="Unidades disponibles en stock")
     # alias: el JSON que manda el frontend usa camelCase, como lo serializaba Jackson
     aemps_code: Optional[str] = Field(default=None, alias="aempsCode", examples=["67031"])
     laboratorio: Optional[str] = Field(default=None, examples=["Kern Pharma"])
@@ -35,8 +39,14 @@ class ArticuloUpdate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     codigo: str = Field(examples=["8470001234567"])
-    cantidad_vendida: int = Field(default=0, alias="cantidadVendida")
-    cantidad: int = 0
+    # ANTES (hasta el 12/12/2026):
+    # cantidad_vendida: int = Field(default=0, alias="cantidadVendida")
+    # cantidad: int = 0
+    # POR QUE ge=0: una cantidadVendida negativa SUBIA el stock (cantidad -= negativo) y
+    # esquivaba el chequeo de stock insuficiente; una cantidad negativa dejaba stock < 0
+    # y el evento stock.changed acabaria en la dead-letter del worker (ge=0 alli).
+    cantidad_vendida: int = Field(default=0, ge=0, alias="cantidadVendida")
+    cantidad: int = Field(default=0, ge=0)
     precio: float = 0.0
     nombre: Optional[str] = None
     categoria: Optional[str] = None
