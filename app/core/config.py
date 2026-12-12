@@ -78,6 +78,15 @@ class Settings(BaseSettings):
     # Este SÍ lleva default: "dev" es el caso normal al trabajar en local.
     environment: str = "dev"
 
+    # ── Kafka / outbox (sub-paso 3c) ──────────────────────────────────────
+    # Vacio = el bucle que envia la outbox a Kafka NO arranca. Es el valor por
+    # defecto a proposito: los tests y el desarrollo local no necesitan Kafka.
+    # En produccion se pone en el .env ("kafka:9092", sub-paso 3d).
+    kafka_bootstrap: str = ""
+    kafka_topic: str = "pharma.events"
+    # Segundos de descanso cuando no hay nada pendiente.
+    outbox_intervalo_s: float = 2
+
     # ── CORS ──────────────────────────────────────────────────────────────
     # Era el "TODO (paso 2)" que quedó apuntado en main.py: la lista blanca
     # estaba escrita a mano dentro del middleware. Aquí se puede tener una

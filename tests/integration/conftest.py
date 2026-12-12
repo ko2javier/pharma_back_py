@@ -14,6 +14,7 @@
 # AsyncMock. Las demas (client, log, autenticar, limpiar_overrides) se heredan
 # tal cual: 'log' sigue mockeado, porque el activity_log no es lo que se prueba.
 import asyncio
+import socket
 import sys
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -30,6 +31,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.core.config import testcontainers_config
+from testcontainers.core.container import DockerContainer
+from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
 from app.core.database import get_db
 from app.main import app
@@ -244,3 +247,48 @@ async def sesion(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
     app.dependency_overrides[get_db] = _get_db_contenedor
     async with fabrica() as s:
         yield s
+
+
+# -------------------------------------------------------------------------
+# 5. Kafka: la MISMA imagen que el VPS, un broker para toda la sesion
+# -------------------------------------------------------------------------
+# Copiado de pharma_events_worker_py/tests/conftest.py (alli esta el porque
+# largo). No se usa el KafkaContainer de testcontainers: esta hecho para la
+# imagen de Confluent y aqui se prueba con apache/kafka:3.7.0.
+def _puerto_libre() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="session")
+def kafka() -> Iterator[str]:
+    """Devuelve el bootstrap server ("localhost:PUERTO").
+
+    El truco del puerto: Kafka contesta al cliente "buscame en <advertised>".
+    Con un puerto aleatorio de Docker el broker anunciaria uno que no existe
+    fuera. Asi que se elige un puerto libre ANTES y se usa el mismo dentro y
+    fuera del contenedor.
+    """
+    puerto = _puerto_libre()
+    contenedor = (
+        DockerContainer("apache/kafka:3.7.0")
+        .with_bind_ports(puerto, puerto)
+        .with_env("KAFKA_NODE_ID", "1")
+        .with_env("KAFKA_PROCESS_ROLES", "broker,controller")
+        .with_env("KAFKA_LISTENERS", f"PLAINTEXT://0.0.0.0:{puerto},CONTROLLER://0.0.0.0:9093")
+        .with_env("KAFKA_ADVERTISED_LISTENERS", f"PLAINTEXT://localhost:{puerto}")
+        .with_env("KAFKA_CONTROLLER_LISTENER_NAMES", "CONTROLLER")
+        .with_env("KAFKA_LISTENER_SECURITY_PROTOCOL_MAP", "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT")
+        .with_env("KAFKA_CONTROLLER_QUORUM_VOTERS", "1@localhost:9093")
+        .with_env("KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR", "1")
+        .with_env("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "true")
+        .with_env("KAFKA_NUM_PARTITIONS", "3")
+        .with_env("KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS", "0")
+        .waiting_for(LogMessageWaitStrategy("Kafka Server started").with_startup_timeout(90))
+    )
+    contenedor.start()
+    try:
+        yield f"localhost:{puerto}"
+    finally:
+        contenedor.stop()

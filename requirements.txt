@@ -26,6 +26,11 @@ sqlalchemy[asyncio]==2.0.52
 asyncpg==0.32.0
 
 
+# --- Kafka: productor async para el relay de la outbox (3c) -------------------
+# La misma version que pharma_events_worker_py, que es quien consume.
+aiokafka==0.15.0
+
+
 # --- Validacion y configuracion -----------------------------------------------
 # ANTES: pydantic
 pydantic==2.13.5

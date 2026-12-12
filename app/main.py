@@ -1,4 +1,5 @@
 # app/main.py
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -7,6 +8,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
+from app.core.database import AsyncSessionLocal
+from app.services.outbox_relay import bucle_relay
 
 from app.api.routes.router import api_router
 from app.exceptions.handlers import register_exception_handlers
@@ -33,7 +36,26 @@ settings = get_settings()
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with httpx.AsyncClient(timeout=10.0) as client:
         app.state.http_client = client
-        yield
+
+        # Outbox (3c): el bucle que lleva los eventos de la tabla a Kafka. Solo si
+        # hay KAFKA_BOOTSTRAP; vacio = apagado (tests, desarrollo local).
+        tarea = None
+        if settings.kafka_bootstrap:
+            tarea = asyncio.create_task(bucle_relay(
+                AsyncSessionLocal,
+                settings.kafka_bootstrap,
+                settings.kafka_topic,
+                settings.outbox_intervalo_s,
+            ))
+        try:
+            yield
+        finally:
+            if tarea is not None:
+                tarea.cancel()  # el bucle cierra su productor en su propio finally
+                try:
+                    await tarea
+                except asyncio.CancelledError:
+                    pass
     # Al salir del async with se cierran las conexiones: el @PreDestroy.
 
 
