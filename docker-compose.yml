@@ -53,6 +53,13 @@ services:
       # 172.17.0.1, con ella ve la IP real. Vive aqui y no en el CMD para poder
       # cambiarla sin reconstruir la imagen.
       FORWARDED_ALLOW_IPS: "*"
+
+      # Desde el 2026-12-12: enciende el bucle de la outbox (app/services/
+      # outbox_relay.py), que envia los eventos de negocio a Kafka. Vacio o
+      # ausente = bucle apagado. No es un secreto: el broker va sin auth y solo
+      # es visible dentro de la red portfolio-backend_default (ver abajo), donde
+      # se anuncia exactamente como "kafka:9092".
+      KAFKA_BOOTSTRAP: kafka:9092
     ports:
       # <ip>:<host>:<contenedor>. Dentro siempre 8001, que es lo que fija PORT en
       # el Dockerfile y lo que exige Settings. Fuera, lo que diga HOST_PORT.
@@ -68,6 +75,11 @@ services:
       # (DB_HOST=postgres en el .env). Antes la base era el MySQL de Aiven,
       # por Internet, y no hacia falta ninguna red.
       - ko2-db
+      # Desde el 2026-12-12: Kafka. El broker (ko2-kafka) vive en el compose de
+      # server-infrastructure y solo esta en esta red, anunciandose como
+      # "kafka:9092". Unirse aqui da acceso tambien a los servicios del Hub; una
+      # red solo para Kafka seria mas fina, pero exigiria recrear el broker.
+      - portfolio-backend_default
 
 networks:
   # external: true significa "esta red ya existe, no la crees tu". El motivo es
@@ -86,4 +98,8 @@ networks:
   # README). Si no existe, "up" falla al arrancar en vez de levantar una API
   # que no llega a su base.
   ko2-db:
+    external: true
+  # La crea el compose de server-infrastructure/portfolio-backend (es su red por
+  # defecto). Si no existe, "up" falla en vez de arrancar sin Kafka.
+  portfolio-backend_default:
     external: true
