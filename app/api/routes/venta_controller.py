@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_role
 from app.core.database import get_db
 from app.models.user_model import Users
 from app.schemas.venta_schema import VentaCreate, VentaOut
@@ -109,7 +109,9 @@ async def registrar_ventas(
 # Devuelve 200 con cuerpo vacío, no 204: el Java hace ResponseEntity.ok().build()
 # (VentaController.java:70). El DELETE de /articulos sí es 204. Distintos porque
 # los controladores originales son distintos.
-@router.delete("/cancelar/{id}", status_code=status.HTTP_200_OK)
+# Desde el 12/12/2026 sólo ADMIN y SUPERADMIN: el front sólo muestra esto a ellos;
+# antes cualquier token válido podía llamarlo.
+@router.delete("/cancelar/{id}", status_code=status.HTTP_200_OK, dependencies=[Depends(require_role("ADMIN", "SUPERADMIN"))])
 async def cancelar_venta(
         request: Request,
         id: int,

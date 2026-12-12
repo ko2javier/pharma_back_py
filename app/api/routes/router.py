@@ -10,8 +10,23 @@
 # Equivalencia con el SecurityConfig del backend Java:
 #
 #   .requestMatchers("/auth/**").permitAll()           -> include_router(auth_router)  [sin dependencies]
-#   .requestMatchers("/activity-log/**").hasRole(...)   -> dependencies=[Depends(require_role("SUPERADMIN"))]
+#   .requestMatchers("/activity-log/**").hasRole(...)   -> (Java: sólo SUPERADMIN; el Python usa get_current_user + enmascarado de IP desde el 12/12/2026)
 #   .anyRequest().authenticated()                       -> dependencies=[Depends(get_current_user)]
+#
+# Reglas por ruta, desde el 12/12/2026 (van en el decorador de cada ruta, con
+# dependencies=[Depends(require_role("ADMIN", "SUPERADMIN"))]; el Java no las
+# tenía, el front ya las ocultaba al SELLER y ahora la API las exige):
+#
+#   .requestMatchers(PUT,    "/articulos/updateItem").hasAnyRole("ADMIN", "SUPERADMIN")
+#   .requestMatchers(DELETE, "/articulos/{id}").hasAnyRole("ADMIN", "SUPERADMIN")
+#   .requestMatchers(DELETE, "/ventas/cancelar/{id}").hasAnyRole("ADMIN", "SUPERADMIN")
+#   .requestMatchers(POST,   "/cancelaciones").hasAnyRole("ADMIN", "SUPERADMIN")
+#   GET /cancelaciones: abierto a todos los roles (lo usa Estadísticas, visible para todos).
+#   /activity-log/all: cualquier rol; a los que no son SUPERADMIN se les
+#   enmascara la IP en la respuesta (ver activity_log_controller.py).
+#   /users/**: SIN cambios (fuera de alcance por decisión expresa).
+#
+# La lista exacta está fijada en tests/test_permisos_por_rol.py.
 #
 # OJO, la diferencia que de verdad importa: en Spring, .anyRequest() es un
 # CAJÓN DE SASTRE que cubre todo lo que no hayas listado antes, así que un
@@ -71,7 +86,7 @@ api_router.include_router(
     dependencies=[Depends(get_current_user)],
 )
 
-# /cancelaciones -> AUTENTICADO.
+# /cancelaciones -> AUTENTICADO (GET abierto a todos los roles, ver su controlador; POST sólo ADMIN/SUPERADMIN).
 # Prefijo aparte porque en el Java son dos @RestController distintos, aunque
 # escriban la misma tabla que /ventas/cancelar.
 api_router.include_router(
@@ -79,7 +94,8 @@ api_router.include_router(
     dependencies=[Depends(get_current_user)],
 )
 
-# /activity-log/** -> SOLO SUPERADMIN (hasRole("SUPERADMIN"), SecurityConfig:64).
+# /activity-log/** -> Java: sólo SUPERADMIN (hasRole("SUPERADMIN"), SecurityConfig:64).
+# Python desde el 12/12/2026: cualquier rol autenticado, con la IP enmascarada.
 # El único de los 25 endpoints que no es "autenticado" a secas, y el primer
 # uso real de require_role en el proyecto.
 #
@@ -94,9 +110,13 @@ api_router.include_router(
 #      línea cubre también la autenticación. No hace falta añadir los dos: con
 #      los dos, el 401 por falta de token sale igual, pero se declara dos veces
 #      la misma dependencia.
+# ANTES (hasta el 12/12/2026): dependencies=[Depends(require_role("SUPERADMIN"))]
+# Decidido el 12/12/2026 por Jabier: la app es un escaparate público, todos los
+# roles pueden leer el historial; los que no son SUPERADMIN ven las IPs
+# enmascaradas (lo hace el controlador).
 api_router.include_router(
     activity_log_router,
-    dependencies=[Depends(require_role("SUPERADMIN"))],
+    dependencies=[Depends(get_current_user)],
 )
 
 # /api/cima/** -> AUTENTICADO (paso 12).

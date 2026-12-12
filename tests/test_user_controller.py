@@ -283,6 +283,72 @@ async def test_la_password_es_opcional_al_actualizar(client, autenticar, servici
     assert servicio["actualizar_usuario"].await_args.kwargs["raw_password"] is None
 
 
+# --- Escalada de privilegios (12/12/2026): el rol NUEVO también se comprueba ---
+@pytest.mark.parametrize("nuevo", ["SUPERADMIN", "ADMIN"])
+async def test_un_ADMIN_no_asciende_a_un_SELLER(client, autenticar, servicio, log, nuevo):
+    """LA prueba de la escalada: antes un ADMIN ponía SUPERADMIN a un SELLER y
+    una contraseña suya, y entraba como SUPERADMIN."""
+    autenticar(id=1, username="admin1", permiso="ADMIN")
+    servicio["get_user_by_id"].return_value = construir_usuario(id=7, username="vendedor", permiso="SELLER")
+
+    r = await client.put("/users/update", json={"id": 7, "permiso": nuevo, "password": "mia"})
+
+    assert r.status_code == 403
+    servicio["actualizar_usuario"].assert_not_awaited()
+    assert log.await_args.args[2] == "FORBIDDEN_ACTION"
+
+
+async def test_un_ADMIN_cambia_su_propia_password_manteniendo_ADMIN(client, autenticar, servicio):
+    autenticar(id=1, username="admin1", permiso="ADMIN")
+    servicio["get_user_by_id"].return_value = construir_usuario(id=1, username="admin1", permiso="ADMIN")
+    servicio["actualizar_usuario"].return_value = construir_usuario(id=1, permiso="ADMIN")
+
+    r = await client.put("/users/update", json={"id": 1, "permiso": "ADMIN", "password": "nueva"})
+
+    assert r.status_code == 200
+
+
+@pytest.mark.parametrize("nuevo", ["SUPERADMIN", "SELLER"])
+async def test_un_ADMIN_no_cambia_su_propio_rol(client, autenticar, servicio, log, nuevo):
+    autenticar(id=1, username="admin1", permiso="ADMIN")
+    servicio["get_user_by_id"].return_value = construir_usuario(id=1, username="admin1", permiso="ADMIN")
+
+    r = await client.put("/users/update", json={"id": 1, "permiso": nuevo})
+
+    assert r.status_code == 403
+    servicio["actualizar_usuario"].assert_not_awaited()
+    assert log.await_args.args[2] == "FORBIDDEN_ACTION"
+
+
+@pytest.mark.parametrize("nuevo", ["SELLER", "ADMIN", "SUPERADMIN"])
+async def test_un_SUPERADMIN_pone_cualquiera_de_los_tres_roles(client, autenticar, servicio, nuevo):
+    autenticar(id=1, permiso="SUPERADMIN")
+    servicio["get_user_by_id"].return_value = construir_usuario(id=7, permiso="SELLER")
+    servicio["actualizar_usuario"].return_value = construir_usuario(id=7, permiso=nuevo)
+
+    r = await client.put("/users/update", json={"id": 7, "permiso": nuevo})
+
+    assert r.status_code == 200
+
+
+async def test_un_permiso_que_no_es_un_rol_da_422_al_actualizar(client, autenticar, servicio):
+    autenticar(permiso="SUPERADMIN")
+
+    r = await client.put("/users/update", json={"id": 7, "permiso": "FOO"})
+
+    assert r.status_code == 422
+    servicio["actualizar_usuario"].assert_not_awaited()
+
+
+async def test_un_permiso_que_no_es_un_rol_da_422_al_insertar(client, autenticar, servicio):
+    autenticar(permiso="SUPERADMIN")
+
+    r = await client.post("/users/insert", json={"username": "x", "password": "p", "permiso": "FOO"})
+
+    assert r.status_code == 422
+    servicio["crear_usuario"].assert_not_awaited()
+
+
 # -------------------------------------------------------------------------
 # DELETE /users/{id}
 # -------------------------------------------------------------------------

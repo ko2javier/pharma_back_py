@@ -8,6 +8,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import require_role
 from app.core.database import get_db
 from app.schemas.venta_cancelada_schema import VentaCanceladaCreate, VentaCanceladaOut
 from app.services.venta_cancelada_service import VentaCanceladaService
@@ -37,6 +38,10 @@ router = APIRouter(prefix="/cancelaciones", tags=["Cancelaciones"])
 # (VentaCanceladaController.java:20), sin ResponseEntity, así que una lista vacía
 # sale como 200 []. Importa porque la gráfica de estadísticas del Angular recorre
 # el array (estadisticas.component.ts:119) y con un 204 recibiría undefined.
+# SE QUEDA ABIERTO a todos los roles logueados a propósito: la pantalla de
+# Estadísticas, visible para TODOS los roles, lo llama (estadisticas.component.ts:114,
+# getCancelaciones). Con require_role, un SELLER recibiría 403 y se rompería la
+# gráfica de cancelaciones y el % de cancelación. No lo "arregles".
 @router.get("", response_model=list[VentaCanceladaOut])
 async def listar_cancelaciones(session: AsyncSession = Depends(get_db)):
     """Equivalente a List<VentaCancelada> listarCancelaciones()"""
@@ -55,7 +60,9 @@ async def listar_cancelaciones(session: AsyncSession = Depends(get_db)):
 # cliente podía mandar {"id": 5, ...} y hacer que Hibernate actualizara la fila 5
 # en vez de insertar una nueva. VentaCanceladaCreate no tiene campo id, de modo
 # que no hay forma de que llegue uno.
-@router.post("", response_model=VentaCanceladaOut)
+# Desde el 12/12/2026 sólo ADMIN y SUPERADMIN: el front sólo muestra esto a ellos;
+# antes cualquier token válido podía llamarlo.
+@router.post("", response_model=VentaCanceladaOut, dependencies=[Depends(require_role("ADMIN", "SUPERADMIN"))])
 async def guardar_cancelacion(
         datos: VentaCanceladaCreate,
         session: AsyncSession = Depends(get_db),

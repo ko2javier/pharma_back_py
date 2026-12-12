@@ -237,8 +237,21 @@ async def actualizar_usuario(
     permiso_objetivo = usuario_objetivo.permiso
     username_objetivo = usuario_objetivo.username
 
-    # Restricción: ADMIN no puede modificar usuarios de igual o mayor jerarquía
-    if rol_caller == "ADMIN" and permiso_objetivo in ["ADMIN", "SUPERADMIN"]:
+    # Desde el 12/12/2026: la regla del ADMIN miraba sólo el rol ACTUAL del objetivo
+    # y nunca el rol NUEVO, así que un ADMIN podía subir a un SELLER a SUPERADMIN
+    # con una contraseña suya y entrar como SUPERADMIN. Además, bloqueaba al ADMIN
+    # incluso sobre sí mismo (no podía cambiar su propia contraseña).
+    #
+    # (a) Sobre sí mismo: puede cambiar su contraseña, nunca su rol. Va ANTES de
+    # la regla de "otro ADMIN", o ésta lo bloquearía también a él.
+    if rol_caller == "ADMIN" and usuario_objetivo.id == current_user.id:
+        if usuario_update.permiso != "ADMIN":
+            await _denegar(session, username_caller,
+                           f"Intento de cambiar su propio rol a {usuario_update.permiso}", ip_address,
+                           "Un ADMIN no puede cambiar su propio rol")
+    # (b) Restricción: ADMIN no puede modificar usuarios de igual o mayor jerarquía
+    # ANTES (hasta el 12/12/2026): if rol_caller == "ADMIN" and permiso_objetivo in ["ADMIN", "SUPERADMIN"]:
+    elif rol_caller == "ADMIN" and permiso_objetivo in ["ADMIN", "SUPERADMIN"]:
         await ActivityLogService.log(
             session, username_caller, "FORBIDDEN_ACTION",
             f"Intento de modificar usuario {username_objetivo} con rol {permiso_objetivo}", ip_address
@@ -247,6 +260,12 @@ async def actualizar_usuario(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Un ADMIN no puede modificar usuarios con rol ADMIN o SUPERADMIN"
         )
+
+    # (c) Objetivo SELLER: el ADMIN puede tocarle la contraseña, pero no ascenderlo.
+    if rol_caller == "ADMIN" and permiso_objetivo == "SELLER" and usuario_update.permiso != "SELLER":
+        await _denegar(session, username_caller,
+                       f"Intento de asignar el rol {usuario_update.permiso} a {username_objetivo}", ip_address,
+                       "Un ADMIN sólo puede asignar el rol SELLER")
 
     # Actualizamos pasando el ID, el nuevo permiso y opcionalmente la nueva contraseña
     usuario_actualizado = await UserService.actualizar_usuario(

@@ -1,7 +1,13 @@
 # app/schemas/user_schema.py
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+# Los únicos roles válidos (los valores crudos de Users.permiso). Sólo en los
+# schemas de ENTRADA: con texto libre, un ADMIN podía poner 'SUPERADMIN' o
+# cualquier cosa. Desde el 12/12/2026 cualquier otro valor da 422.
+Rol = Literal["SELLER", "ADMIN", "SUPERADMIN"]
 
 
 class UserCreate(BaseModel):
@@ -9,7 +15,8 @@ class UserCreate(BaseModel):
 
     username: str = Field(examples=["farmaceutico01"])
     password: str = Field(examples=["Pass1234!"])
-    permiso: str = Field(examples=["SELLER"], description="SELLER, ADMIN o SUPERADMIN")
+    # ANTES (hasta el 12/12/2026): permiso: str = Field(...)  (texto libre)
+    permiso: Rol = Field(examples=["SELLER"], description="SELLER, ADMIN o SUPERADMIN")
 
 
 class UserUpdate(BaseModel):
@@ -21,7 +28,8 @@ class UserUpdate(BaseModel):
     """
 
     id: int
-    permiso: str = Field(examples=["ADMIN"])
+    # ANTES (hasta el 12/12/2026): permiso: str = Field(examples=["ADMIN"])  (texto libre)
+    permiso: Rol = Field(examples=["ADMIN"])
     password: Optional[str] = Field(default=None, examples=["NuevaPass1!"])
 
 

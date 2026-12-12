@@ -16,7 +16,7 @@ from app.core.database import get_db
 # llama get_current_username ni devuelve un str: es get_current_user y devuelve
 # la entidad Users entera, igual que el UserDetails de Spring — de ahí que abajo
 # se use current_user.username.
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_role
 from app.models.user_model import Users
 from app.schemas.articulo_schema import ArticuloCreate, ArticuloUpdate, ArticuloOut, ArticuloAempsLink
 from app.services.articulo_service import ArticuloService
@@ -92,7 +92,9 @@ async def actualizar_stock_lote(updates: list[ArticuloUpdate], session: AsyncSes
     return articulos_actualizados
 
 
-@router.put("/updateItem", response_model=ArticuloOut)
+# Desde el 12/12/2026 sólo ADMIN y SUPERADMIN: el front sólo muestra esto a ellos;
+# antes cualquier token válido podía llamarlo.
+@router.put("/updateItem", response_model=ArticuloOut, dependencies=[Depends(require_role("ADMIN", "SUPERADMIN"))])
 async def actualizar_articulo(cambios: ArticuloUpdate, session: AsyncSession = Depends(get_db)):
     # OBSOLETO:
     #     try:
@@ -122,7 +124,9 @@ async def crear_articulo(
     return nuevo_articulo
 
 
-@router.delete("/{id}", status_code=status.HTTP_204_NO_CONTENT)
+# Desde el 12/12/2026 sólo ADMIN y SUPERADMIN: el front sólo muestra esto a ellos;
+# antes cualquier token válido podía llamarlo.
+@router.delete("/{id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_role("ADMIN", "SUPERADMIN"))])
 async def eliminar_articulo(
         request: Request,
         id: int,
