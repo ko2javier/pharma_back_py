@@ -233,3 +233,14 @@ async def test_si_la_cancelacion_falla_no_se_registra_nada(client, autenticar, s
     await client.delete("/ventas/cancelar/999?responsable=admin")
 
     log.assert_not_awaited()
+
+
+async def test_registrar_pasa_la_ip_al_service_para_el_evento(client, autenticar, servicio):
+    """NUEVO (2026-12-12): el evento lleva client_ip, y solo el endpoint la conoce."""
+    autenticar()
+    servicio["registrar_ventas"].return_value = [construir_venta()]
+
+    await client.post("/ventas/registrar/list", json=[VENTA_JSON])
+
+    # registrar_ventas(session, username, dto, client_ip)
+    assert servicio["registrar_ventas"].await_args.args[3]

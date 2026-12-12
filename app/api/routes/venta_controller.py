@@ -67,6 +67,7 @@ async def obtener_ventas_por_usuario(username: str, session: AsyncSession = Depe
 #      no hay frontend que lo valide.
 @router.post("/registrar", response_model=VentaOut)
 async def registrar_venta(
+        request: Request,
         venta_dto: VentaCreate,
         session: AsyncSession = Depends(get_db),
         # Reemplaza al obtenerUsuarioAutenticado() que el Java tenía DENTRO del
@@ -86,13 +87,17 @@ async def registrar_venta(
     # venta ya está registrada y el stock sin tocar. Es deuda real de producción y
     # se replica tal cual, como el DELETE de /articulos. Si algún día se arregla,
     # el sitio es el service, descontando dentro de la misma transacción.
-    return await VentaService.registrar_venta(session, current_user.username, venta_dto)
+    # ANTES (hasta el 12/12/2026): registrar_venta(session, current_user.username, venta_dto)
+    # La IP viaja al service porque el evento sale en el mismo commit y la lleva.
+    ip_address = request.client.host if request.client else "unknown"
+    return await VentaService.registrar_venta(session, current_user.username, venta_dto, ip_address)
 
 
 # POST /ventas/registrar/list — un ticket entero de una vez.
 # Este sí es el que usa el carrito del Angular.
 @router.post("/registrar/list", response_model=list[VentaOut])
 async def registrar_ventas(
+        request: Request,
         ventas_dto: list[VentaCreate],
         session: AsyncSession = Depends(get_db),
         current_user: Users = Depends(get_current_user),
@@ -101,7 +106,9 @@ async def registrar_ventas(
     # Un solo commit para todo el lote, en el service: si una venta del ticket
     # falla, no se guarda ninguna. El Java no lo garantizaba (sin @Transactional,
     # cada save() iba por su cuenta).
-    return await VentaService.registrar_ventas(session, current_user.username, ventas_dto)
+    # ANTES (hasta el 12/12/2026): registrar_ventas(session, current_user.username, ventas_dto)
+    ip_address = request.client.host if request.client else "unknown"
+    return await VentaService.registrar_ventas(session, current_user.username, ventas_dto, ip_address)
 
 
 # DELETE /ventas/cancelar/{id}?responsable=... — cancela y mueve al historial.

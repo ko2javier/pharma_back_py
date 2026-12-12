@@ -1,4 +1,5 @@
 # app/services/venta_service.py
+import uuid
 from datetime import date, datetime
 from collections.abc import Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +13,7 @@ from app.repositories.venta_repository import VentaRepository
 from app.repositories.venta_cancelada_repository import VentaCanceladaRepository
 from app.repositories.articulo_repository import ArticuloRepository
 from app.schemas.venta_schema import VentaCreate
+from app.services.outbox_service import OutboxService
 
 # El paso 8. Sin esto, "venta no encontrada" sale como 500: ValueError no tiene
 # handler registrado en handlers.py y acaba en el genérico.
@@ -44,7 +46,35 @@ class VentaService:
             raise ResourceNotFoundException(f"Artículo no encontrado: {codigo}")
 
     @staticmethod
-    async def registrar_venta(session: AsyncSession, username: str, venta_dto: VentaCreate) -> Ventas:
+    def _evento_venta(session: AsyncSession, venta: Ventas, ticket_id: uuid.UUID,
+                      username: str, client_ip: str) -> None:
+        """NUEVO (2026-12-12). Anade el sale.registered de UNA linea a la outbox.
+
+        Va en la misma sesion que la venta, sin commit: el commit de quien
+        llama guarda los dos juntos. venta.id ya existe porque save() hizo flush.
+        """
+        OutboxService.anadir(
+            session,
+            event_type="sale.registered",
+            clave=venta.codigo,
+            username=username,
+            client_ip=client_ip,
+            ticket_id=ticket_id,
+            data={
+                "venta_id": venta.id,
+                "codigo": venta.codigo,
+                "nameproducto": venta.nameproducto,
+                "cantidad": venta.cantidad,
+                "importe": venta.importe,
+                "dnicliente": venta.dnicliente,
+            },
+        )
+
+    # ANTES (hasta el 12/12/2026): async def registrar_venta(session, username, venta_dto)
+    # Ahora recibe tambien la IP, que el evento lleva en el sobre.
+    @staticmethod
+    async def registrar_venta(session: AsyncSession, username: str, venta_dto: VentaCreate,
+                              client_ip: str = "unknown") -> Ventas:
         await VentaService._exigir_articulo_activo(session, venta_dto.codigo)
         nueva_venta = Ventas(
             fecha=date.today(),
@@ -57,13 +87,22 @@ class VentaService:
             codigo=venta_dto.codigo
         )
 
+        # save() hace flush: nueva_venta.id ya existe para el evento.
         await VentaRepository.save(session, nueva_venta)
+        # NUEVO (2026-12-12): el evento, en el mismo commit que la venta.
+        # Una venta suelta es su propio ticket.
+        VentaService._evento_venta(session, nueva_venta, uuid.uuid4(), username, client_ip)
         await session.commit()
         return nueva_venta
 
+    # ANTES (hasta el 12/12/2026): async def registrar_ventas(session, username, ventas_dto)
+    # Ahora recibe tambien la IP, para el sobre del evento.
     @staticmethod
-    async def registrar_ventas(session: AsyncSession, username: str, ventas_dto: list[VentaCreate]) -> list[Ventas]:
+    async def registrar_ventas(session: AsyncSession, username: str, ventas_dto: list[VentaCreate],
+                               client_ip: str = "unknown") -> list[Ventas]:
         nuevas_ventas = []
+        # NUEVO (2026-12-12): un ticket_id por peticion, comun a todas las lineas.
+        ticket_id = uuid.uuid4()
         for dto in ventas_dto:
             # Dentro del bucle y antes del commit: si un codigo del lote da 404,
             # no se guarda ninguna venta del lote (la sesion sale sin commit).
@@ -79,9 +118,11 @@ class VentaService:
                 codigo=dto.codigo
             )
             await VentaRepository.save(session, venta)
+            # NUEVO (2026-12-12): save() ya hizo flush, asi que venta.id existe.
+            VentaService._evento_venta(session, venta, ticket_id, username, client_ip)
             nuevas_ventas.append(venta)
 
-        # Un solo commit para todo el lote
+        # Un solo commit para todo el lote: ventas Y eventos juntos
         await session.commit()
         return nuevas_ventas
 

@@ -214,3 +214,68 @@ async def test_si_el_articulo_no_existe_no_cancela_sin_reponer(sesion, repo):
     repo["save_cancelada"].assert_not_awaited()
     repo["delete"].assert_not_awaited()
     sesion.commit.assert_not_awaited()
+
+
+# -------------------------------------------------------------------------
+# NUEVO (2026-12-12): el evento sale en la outbox, en el mismo commit
+# -------------------------------------------------------------------------
+def _filas_outbox(sesion):
+    """Las filas Outbox que el service anadio a la sesion falsa."""
+    from app.models.outbox_model import Outbox
+    return [c.args[0] for c in sesion.add.call_args_list if isinstance(c.args[0], Outbox)]
+
+
+async def test_registrar_una_lista_anade_un_evento_por_linea_con_el_mismo_ticket(sesion, repo):
+    await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO, VENTA_DTO], "10.0.0.5")
+
+    filas = _filas_outbox(sesion)
+    assert len(filas) == 2
+    assert {f.event_type for f in filas} == {"sale.registered"}
+    assert {f.clave for f in filas} == {"8470001234567"}
+    # Mismo ticket en todo el lote, un event_id distinto por linea.
+    assert len({f.sobre["ticket_id"] for f in filas}) == 1
+    assert filas[0].sobre["ticket_id"] is not None
+    assert filas[0].event_id != filas[1].event_id
+    assert filas[0].sobre["event_id"] == str(filas[0].event_id)
+    # Y todo en UN commit: el de las ventas.
+    assert sesion.commit.await_count == 1
+
+
+async def test_el_sobre_lleva_usuario_ip_productor_y_fecha_con_zona(sesion, repo):
+    from datetime import datetime
+    await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO], "10.0.0.5")
+
+    sobre = _filas_outbox(sesion)[0].sobre
+    assert sobre["username"] == "vendedor7"
+    assert sobre["client_ip"] == "10.0.0.5"
+    assert sobre["producer"] == "pharma-api-py"
+    assert datetime.fromisoformat(sobre["occurred_at"]).utcoffset() is not None
+    assert sobre["data"]["cantidad"] == 2
+    assert sobre["data"]["dnicliente"] == "12345678A"
+
+
+async def test_dos_peticiones_distintas_no_comparten_ticket(sesion, repo):
+    await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO], "1.1.1.1")
+    await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO], "1.1.1.1")
+
+    a, b = _filas_outbox(sesion)
+    assert a.sobre["ticket_id"] != b.sobre["ticket_id"]
+
+
+async def test_registrar_una_venta_suelta_anade_su_evento(sesion, repo):
+    await VentaService.registrar_venta(sesion, "vendedor7", VENTA_DTO, "10.0.0.5")
+
+    filas = _filas_outbox(sesion)
+    assert len(filas) == 1
+    assert filas[0].sobre["ticket_id"] is not None
+    assert sesion.commit.await_count == 1
+
+
+async def test_si_una_linea_da_404_no_se_confirma_nada(sesion, repo):
+    otro = construir_articulo(cantidad=50)
+    repo["activo"].side_effect = [otro, None]
+
+    with pytest.raises(ResourceNotFoundException):
+        await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO, VENTA_DTO], "1.1.1.1")
+
+    sesion.commit.assert_not_awaited()

@@ -127,3 +127,20 @@ CREATE TABLE activity_log (
   fecha date NOT NULL,
   hora time NOT NULL
 );
+
+
+-- NUEVO (2026-12-12): bandeja de salida de eventos hacia Kafka (patron outbox).
+-- Se escribe en el mismo commit que la venta; un bucle de la API la vacia en
+-- orden de id y marca enviado_en. En produccion se crea A MANO.
+CREATE TABLE outbox (
+  id bigserial PRIMARY KEY,
+  event_id uuid NOT NULL UNIQUE,
+  event_type varchar(50) NOT NULL,
+  clave varchar(50) NOT NULL,
+  sobre jsonb NOT NULL,
+  creado_en timestamptz NOT NULL DEFAULT now(),
+  enviado_en timestamptz
+);
+-- Solo indexa lo pendiente: el bucle pide "las no enviadas, por id" y esa es
+-- siempre una fraccion minima de la tabla.
+CREATE INDEX outbox_pendientes ON outbox (id) WHERE enviado_en IS NULL;

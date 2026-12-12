@@ -90,3 +90,53 @@ async def test_una_venta_sin_nombre_no_tumba_la_lista(client, autenticar, sesion
     assert sorted((v["nameproducto"] or "") for v in todas.json()) == ["", "Ibuprofeno 600mg"]
     assert suyas.status_code == 200
     assert len(suyas.json()) == 2
+
+
+# -------------------------------------------------------------------------
+# NUEVO (2026-12-12): la outbox, en el mismo commit que las ventas
+# -------------------------------------------------------------------------
+async def _outbox(sesion):
+    from app.models.outbox_model import Outbox
+    return (await sesion.execute(select(Outbox).order_by(Outbox.id))).scalars().all()
+
+
+async def test_un_ticket_de_dos_lineas_guarda_dos_ventas_y_dos_eventos(client, autenticar, sesion):
+    await _preparar(sesion)
+    autenticar()
+
+    r = await client.post("/ventas/registrar/list", json=[_venta(ACTIVO), _venta(ACTIVO)])
+
+    assert r.status_code == 200
+    assert await _ventas(sesion) == 2
+    filas = await _outbox(sesion)
+    assert len(filas) == 2
+    assert {f.event_type for f in filas} == {"sale.registered"}
+    assert {f.clave for f in filas} == {ACTIVO}
+    assert len({f.sobre["ticket_id"] for f in filas}) == 1
+    assert filas[0].event_id != filas[1].event_id
+    # El venta_id del evento es el id real de la venta guardada.
+    ids_ventas = sorted(v["id"] for v in r.json())
+    assert sorted(f.sobre["data"]["venta_id"] for f in filas) == ids_ventas
+    assert all(f.enviado_en is None and f.creado_en is not None for f in filas)
+
+
+async def test_un_codigo_desconocido_en_el_ticket_no_guarda_ni_ventas_ni_eventos(client, autenticar, sesion):
+    await _preparar(sesion)
+    autenticar()
+
+    r = await client.post("/ventas/registrar/list", json=[_venta(ACTIVO), _venta("0000000000000")])
+
+    assert r.status_code == 404
+    assert await _ventas(sesion) == 0
+    assert await _outbox(sesion) == []
+
+
+async def test_la_venta_suelta_tambien_deja_su_evento(client, autenticar, sesion):
+    await _preparar(sesion)
+    autenticar()
+
+    assert (await client.post("/ventas/registrar", json=_venta(ACTIVO))).status_code == 200
+
+    filas = await _outbox(sesion)
+    assert len(filas) == 1
+    assert filas[0].sobre["ticket_id"] is not None
