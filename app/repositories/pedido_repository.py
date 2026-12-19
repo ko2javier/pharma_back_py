@@ -31,7 +31,7 @@ class PedidoRepository:
 
     @staticmethod
     async def demanda(session: AsyncSession, dias: int) -> Sequence[tuple[Articulos, int, int]]:
-        """(articulo, vendidas, perdidas) de los ultimos dias, solo los que alguien quiso.
+        """(articulo, vendidas, perdidas) de los ultimos dias, de todos los activos.
 
         Dos subconsultas y no dos JOIN: unidas directamente, cada venta se
         repetiria por cada venta perdida del mismo articulo y las sumas saldrian
@@ -53,7 +53,7 @@ class PedidoRepository:
             select(Articulos, v, p)
             .outerjoin(vendidas, vendidas.c.codigo == Articulos.codigo)
             .outerjoin(perdidas, perdidas.c.codigo == Articulos.codigo)
-            .where(Articulos.enabled.is_(True), v + p > 0)
+            .where(Articulos.enabled.is_(True))
             .order_by(Articulos.codigo)
         )
         return (await session.execute(stmt)).tuples().all()

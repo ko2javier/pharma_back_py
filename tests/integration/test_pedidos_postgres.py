@@ -98,6 +98,15 @@ async def test_propone_lo_que_falta_y_explica_por_que(client, autenticar, sesion
     assert (await client.get("/pedidos")).json() == [pedido]
 
 
+async def test_lo_que_esta_bajo_minimos_se_pide_aunque_no_se_haya_vendido(client, autenticar, sesion):
+    await _preparar(sesion, ibu=0, para=6)
+    autenticar(username="jefa")
+
+    (pedido,) = (await client.post("/pedidos/proponer")).json()
+
+    assert (pedido["codigo"], pedido["cantidad"], pedido["vendidas"], pedido["perdidas"]) == (IBU, 10, 0, 0)
+
+
 async def test_propone_muchos_articulos_de_una_vez(client, autenticar, sesion):
     """Con los estados del ON CONFLICT como parametros fallaba en el SEXTO: ahi
     Postgres pasa a un plan generico, deja de ver sus valores y ya no reconoce el

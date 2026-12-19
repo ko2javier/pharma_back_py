@@ -19,6 +19,11 @@ DIAS_MIRADOS = 28       # cuatro semanas enteras: todos los dias de la semana pe
 DIAS_AVISO = 7          # se pide cuando queda para una semana o menos
 DIAS_COBERTURA = 21     # y se pide hasta tener para tres
 
+# El minimo en la balda (2026-12-20), se venda o no. Sin el, la insulina a cero no
+# se pedia si nadie la habia comprado ese mes.
+STOCK_MINIMO = 5        # el mismo 5 del aviso de la pantalla de Almacen
+REPONER_HASTA = 10
+
 
 def cantidad_a_pedir(stock: int, vendidas: int, perdidas: int) -> Optional[int]:
     """Cuantas unidades pedir, o None si no hace falta.
@@ -27,10 +32,10 @@ def cantidad_a_pedir(stock: int, vendidas: int, perdidas: int) -> Optional[int]:
     antes de dividir para no arrastrar decimales.
     """
     demanda = vendidas + perdidas
-    if stock * DIAS_MIRADOS > demanda * DIAS_AVISO:
+    # ANTES (hasta el 2026-12-20): solo la segunda condicion
+    if stock > STOCK_MINIMO and stock * DIAS_MIRADOS > demanda * DIAS_AVISO:
         return None
-    falta = ceil(demanda * DIAS_COBERTURA / DIAS_MIRADOS) - stock
-    return falta if falta > 0 else None
+    return max(ceil(demanda * DIAS_COBERTURA / DIAS_MIRADOS), REPONER_HASTA) - stock
 
 
 class PedidoService:
