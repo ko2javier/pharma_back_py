@@ -2,7 +2,7 @@
 
 A full rewrite of the **EasyFarma** pharmacy backend (`farmacia-ko2-back`, Spring Boot 3 /
 Java 21) on **fully async FastAPI**. Same data, same 25 REST endpoints, same JSON
-contract — so the existing Angular frontend talks to it without a single change.
+contract — so the existing Angular frontend switched to it without a single change.
 
 **It is live.** Since 2026-10-12 the production frontend at `pharma.ko2-oreilly.com` is
 served by this API, running on a Hetzner VPS behind Cloudflare. The Java backend was
@@ -103,8 +103,8 @@ app at startup naming the variable, instead of failing later with something cryp
 ## Tests
 
 ```bash
-pytest -q                 # 275 tests, ~8 s, no network and no database
-pytest -m integration     # 49 tests against real PostgreSQL and Kafka in Docker (Testcontainers), ~45 s
+pytest -q                 # 283 tests, ~8 s, no network and no database
+pytest -m integration     # 57 tests against real PostgreSQL and Kafka in Docker (Testcontainers), ~45 s
 ```
 
 Every external boundary is mocked in the default run: it never opens a connection to
@@ -136,7 +136,7 @@ Every push to `master` goes to production through `.github/workflows/deploy.yml`
 nothing reaches the server without passing both test suites:
 
 ```
-push ──┬──▶ tests         275 unit and contract tests, mocked database
+push ──┬──▶ tests         283 unit and contract tests, mocked database
        └──▶ integration   real PostgreSQL 18.7 and Kafka 3.7 via Testcontainers
                  │  both must pass
                  ▼
@@ -204,3 +204,7 @@ where the Java concatenated them into the URL. The two that change what the data
 - **Cancelling a sale returns the units to stock**, in the same transaction that records the
   cancellation — also for a product that has since been retired. The Java recorded the
   cancellation and left the stock untouched.
+
+One endpoint is new. **`POST /ventas/ticket` sells and updates the stock in one transaction**,
+with the product rows locked and the price taken from the database. The original needed two
+requests, so a closed tab between them left a sale that never reached the stock.

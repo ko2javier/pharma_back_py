@@ -15,7 +15,8 @@
 #     frontend en una segunda peticion (carritocomponent.ts:157 ->
 #     PUT /articulos/updateStock). Si esa segunda falla, la venta queda
 #     registrada y el stock sin tocar. Es deuda real de produccion y se
-#     replica; aqui solo se deja constancia.
+#     replica; aqui solo se deja constancia. Desde el 2026-12-19 la arregla
+#     POST /ventas/ticket, que hace las dos cosas en un commit.
 #   * El 'responsable' de la cancelacion llega por query param y el Java no lo
 #     valida: se puede firmar con el nombre de otro. Por eso el CANCEL_SALE
 #     guarda el username DEL TOKEN, que es otra cosa distinta a proposito.
@@ -32,7 +33,7 @@ from tests.conftest import construir_venta
 def servicio(monkeypatch):
     espias = {}
     for nombre in ("get_all", "get_all_by_username", "registrar_venta",
-                   "registrar_ventas", "cancelar_venta"):
+                   "registrar_ventas", "registrar_ticket", "cancelar_venta"):
         espia = AsyncMock()
         monkeypatch.setattr(VentaService, nombre, espia)
         espias[nombre] = espia
@@ -244,3 +245,36 @@ async def test_registrar_pasa_la_ip_al_service_para_el_evento(client, autenticar
 
     # registrar_ventas(session, username, dto, client_ip)
     assert servicio["registrar_ventas"].await_args.args[3]
+
+
+# -------------------------------------------------------------------------
+# POST /ventas/ticket (2026-12-19): venta y stock en una sola peticion
+# -------------------------------------------------------------------------
+async def test_ticket_da_201_y_pasa_usuario_e_ip_al_service(client, autenticar, servicio):
+    autenticar(username="vendedor7")
+    servicio["registrar_ticket"].return_value = [construir_venta()]
+
+    r = await client.post("/ventas/ticket", json={
+        "dnicliente": "99999001S", "lineas": [{"codigo": "8470001234567", "cantidad": 2}]})
+
+    assert r.status_code == 201
+    args = servicio["registrar_ticket"].await_args.args
+    assert args[1] == "vendedor7"   # del token, no del cuerpo
+    assert args[3]                  # client_ip
+
+
+@pytest.mark.parametrize("cuerpo", [
+    {"dnicliente": "99999001S", "lineas": []},
+    {"dnicliente": "99999001S", "lineas": [{"codigo": "1", "cantidad": 0}]},
+    {"dnicliente": "99999001S", "lineas": [{"codigo": "1", "cantidad": -3}]},
+    {"dnicliente": "", "lineas": [{"codigo": "1", "cantidad": 1}]},
+    {"dnicliente": "9" * 21, "lineas": [{"codigo": "1", "cantidad": 1}]},
+    {"lineas": [{"codigo": "1", "cantidad": 1}]},
+], ids=["sin_lineas", "cantidad_cero", "cantidad_negativa", "dni_vacio", "dni_largo", "sin_dni"])
+async def test_un_ticket_mal_formado_da_422_y_no_llega_al_service(client, autenticar, servicio, cuerpo):
+    autenticar()
+
+    r = await client.post("/ventas/ticket", json=cuerpo)
+
+    assert r.status_code == 422
+    servicio["registrar_ticket"].assert_not_awaited()

@@ -274,6 +274,7 @@ y `exceptions/` (`custom.py`, `handlers.py`).
 | GET | `/ventas/{username}` | autenticado | `VentaController` |
 | POST | `/ventas/registrar` | autenticado | `VentaController` |
 | POST | `/ventas/registrar/list` | autenticado (lote) | `VentaController` |
+| POST | `/ventas/ticket` | autenticado | **nuevo (2026-12-19), no está en el Java**: venta + stock + eventos en un commit; el importe lo pone el servidor. Sustituye a `/registrar/list` + `/updateStock`, que siguen hasta que el front publicado use ésta |
 | DELETE | `/ventas/cancelar/{id}?responsable=` | autenticado | `VentaController` |
 | GET | `/cancelaciones` | autenticado | `VentaCanceladaController` |
 | POST | `/cancelaciones` | autenticado | `VentaCanceladaController` |

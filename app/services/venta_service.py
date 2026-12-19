@@ -12,12 +12,13 @@ from app.models.venta_cancelada_model import VentaCancelada, CancellationStatus
 from app.repositories.venta_repository import VentaRepository
 from app.repositories.venta_cancelada_repository import VentaCanceladaRepository
 from app.repositories.articulo_repository import ArticuloRepository
-from app.schemas.venta_schema import VentaCreate
+from app.schemas.venta_schema import TicketCreate, VentaCreate
+from app.services.articulo_service import ArticuloService
 from app.services.outbox_service import OutboxService
 
 # El paso 8. Sin esto, "venta no encontrada" sale como 500: ValueError no tiene
 # handler registrado en handlers.py y acaba en el genérico.
-from app.exceptions.custom import ResourceNotFoundException
+from app.exceptions.custom import InsufficientStockException, ResourceNotFoundException
 
 
 class VentaService:
@@ -129,6 +130,60 @@ class VentaService:
     # ANTES (hasta el 12/12/2026): async def cancelar_venta(session, id_venta, username_responsable)
     # Ahora recibe tambien quien lo pide (token) y su IP, para los eventos.
     # No es lo mismo que username_responsable, que es quien FIRMA la cancelacion.
+    @staticmethod
+    async def registrar_ticket(session: AsyncSession, username: str, ticket: TicketCreate,
+                               client_ip: str = "unknown") -> list[Ventas]:
+        """NUEVO (2026-12-19). Vende y descuenta el stock en UN solo commit.
+
+        Sustituye a las dos peticiones del carrito (POST /registrar/list y
+        despues PUT /updateStock): si la segunda no llegaba, quedaba la venta
+        hecha y el stock sin tocar.
+
+        No hay rollback escrito: cualquier excepcion sale sin llegar al
+        commit() de abajo, y get_db() cierra la sesion deshaciendolo todo.
+        """
+        articulos = await ArticuloRepository.find_by_codigos_bloqueando(
+            session, {linea.codigo for linea in ticket.lineas}
+        )
+
+        ahora = datetime.now()
+        ticket_id = uuid.uuid4()
+        nuevas_ventas = []
+
+        for linea in ticket.lineas:
+            articulo = articulos.get(linea.codigo)
+            if articulo is None:
+                raise ResourceNotFoundException(f"Artículo no encontrado: {linea.codigo}")
+            if articulo.cantidad < linea.cantidad:
+                raise InsufficientStockException(
+                    f"Stock insuficiente de {articulo.nombre}: "
+                    f"quedan {articulo.cantidad} y se piden {linea.cantidad}"
+                )
+
+            anterior = articulo.cantidad
+            # Dos lineas del mismo codigo comparten este objeto, asi que la
+            # segunda ya ve lo que se llevo la primera.
+            articulo.cantidad -= linea.cantidad
+
+            venta = Ventas(
+                fecha=ahora.date(),
+                hora=ahora.time(),
+                username=username,
+                dnicliente=ticket.dnicliente,
+                nameproducto=articulo.nombre,
+                cantidad=linea.cantidad,
+                importe=round(articulo.precio * linea.cantidad, 2),
+                codigo=articulo.codigo,
+            )
+            # save() hace flush: da el id que necesita el evento, sin confirmar nada.
+            await VentaRepository.save(session, venta)
+            VentaService._evento_venta(session, venta, ticket_id, username, client_ip)
+            ArticuloService._evento_stock(session, articulo, anterior, "venta", username, client_ip)
+            nuevas_ventas.append(venta)
+
+        await session.commit()
+        return nuevas_ventas
+
     @staticmethod
     async def cancelar_venta(session: AsyncSession, id_venta: int, username_responsable: str,
                              username: str = "unknown", client_ip: str = "unknown") -> None:

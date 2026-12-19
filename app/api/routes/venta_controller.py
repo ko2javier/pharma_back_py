@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_role
 from app.core.database import get_db
 from app.models.user_model import Users
-from app.schemas.venta_schema import VentaCreate, VentaOut
+from app.schemas.venta_schema import TicketCreate, VentaCreate, VentaOut
 from app.services.activity_log_service import ActivityLogService
 from app.services.venta_service import VentaService
 
@@ -118,6 +118,23 @@ async def registrar_ventas(
 # los controladores originales son distintos.
 # Desde el 12/12/2026 sólo ADMIN y SUPERADMIN: el front sólo muestra esto a ellos;
 # antes cualquier token válido podía llamarlo.
+@router.post("/ticket", response_model=list[VentaOut], status_code=status.HTTP_201_CREATED)
+async def registrar_ticket(
+        request: Request,
+        ticket: TicketCreate,
+        session: AsyncSession = Depends(get_db),
+        current_user: Users = Depends(get_current_user),
+):
+    """Vende un ticket y descuenta su stock: o se guarda todo, o nada.
+
+    404 si un articulo no existe o esta retirado; 409 si no hay unidades.
+    Es la que deben usar los clientes nuevos. /registrar, /registrar/list y
+    PUT /articulos/updateStock quedan para los que aun no hayan cambiado.
+    """
+    ip_address = request.client.host if request.client else "unknown"
+    return await VentaService.registrar_ticket(session, current_user.username, ticket, ip_address)
+
+
 @router.delete("/cancelar/{id}", status_code=status.HTTP_200_OK, dependencies=[Depends(require_role("ADMIN", "SUPERADMIN"))])
 async def cancelar_venta(
         request: Request,

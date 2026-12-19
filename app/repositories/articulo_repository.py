@@ -60,6 +60,28 @@ class ArticuloRepository:
         return result.scalar_one_or_none()
 
     @staticmethod
+    async def find_by_codigos_bloqueando(session: AsyncSession, codigos: set[str]) -> dict[str, Articulos]:
+        """Los articulos ACTIVOS de esos codigos, con su fila bloqueada hasta el commit.
+
+        with_for_update() es SELECT ... FOR UPDATE, el @Lock(PESSIMISTIC_WRITE)
+        de JPA: otra venta del mismo articulo espera aqui, y al entrar ya lee
+        el stock rebajado. Con solo el version_id_col, dos ventas a la vez de
+        un articulo con 50 unidades darian un 409 a una de las dos sin motivo.
+
+        El order_by fija el orden en que se bloquean: si un ticket bloqueara A
+        y luego B, y otro B y luego A, cada uno esperaria al otro (deadlock).
+        Sin el, el orden lo decide el plan que elija Postgres.
+        """
+        stmt = (
+            select(Articulos)
+            .where(Articulos.codigo.in_(codigos), _ACTIVO)
+            .order_by(Articulos.codigo)
+            .with_for_update()
+        )
+        result = await session.execute(stmt)
+        return {articulo.codigo: articulo for articulo in result.scalars()}
+
+    @staticmethod
     async def codigo_en_uso(session: AsyncSession, codigo: str) -> bool:
         """True si CUALQUIER fila tiene ese codigo, retirada o no.
 

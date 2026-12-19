@@ -19,6 +19,26 @@ class VentaCreate(BaseModel):
     codigo: str = Field(examples=["8470001234567"])
 
 
+class LineaTicket(BaseModel):
+    """Una linea del ticket: que articulo y cuantas unidades.
+
+    Ni nombre ni importe, a diferencia de VentaCreate: los pone el servidor
+    desde la tabla articulos. Si el importe lo mandara el cliente, bastaria
+    con editar la peticion para comprar por 0 euros.
+    """
+
+    codigo: str = Field(examples=["8470001234567"])
+    cantidad: int = Field(gt=0, examples=[2])
+
+
+class TicketCreate(BaseModel):
+    """Cuerpo de POST /ventas/ticket. NUEVO (2026-12-19), no existe en el Java."""
+
+    # 20 es el ancho de la columna ventas.dnicliente: mas largo, 422 y no un 500.
+    dnicliente: str = Field(min_length=1, max_length=20, examples=["99999001S"])
+    lineas: list[LineaTicket] = Field(min_length=1)
+
+
 class VentaOut(BaseModel):
     """Respuesta de los endpoints de /ventas.
 
