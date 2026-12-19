@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     # Segundos de descanso cuando no hay nada pendiente.
     outbox_intervalo_s: float = 2
 
+    # ── Proveedor (2026-12-20) ────────────────────────────────────────────
+    # Vacio = los pedidos aprobados no se mandan: el bucle no arranca.
+    proveedor_url: str = ""
+    proveedor_intervalo_s: float = 5
+
     # ── CORS ──────────────────────────────────────────────────────────────
     # Era el "TODO (paso 2)" que quedó apuntado en main.py: la lista blanca
     # estaba escrita a mano dentro del middleware. Aquí se puede tener una

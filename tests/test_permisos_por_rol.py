@@ -34,6 +34,7 @@ RESTRINGIDAS = {
     ("POST", "/pedidos/proponer"): SOLO_ADMIN,
     ("POST", "/pedidos/{id}/aprobar"): SOLO_ADMIN,
     ("POST", "/pedidos/{id}/rechazar"): SOLO_ADMIN,
+    ("POST", "/pedidos/{id}/recibir"): SOLO_ADMIN,
 }
 
 METODOS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
@@ -64,7 +65,7 @@ def _todas_las_rutas():
 
 def test_hay_rutas_alcanzables():
     # Control del propio recorrido: que no quede vacío y verde sin avisar.
-    assert len(_todas_las_rutas()) >= 27
+    assert len(_todas_las_rutas()) >= 28
 
 
 def test_tabla_de_roles_exacta():
@@ -85,7 +86,7 @@ def servicios(monkeypatch):
         (ArticuloService, ("update_item", "get_by_id", "delete_articulo_by_id")),
         (VentaService, ("cancelar_venta",)),
         (VentaCanceladaService, ("obtener_todas", "registrar_cancelacion")),
-        (PedidoService, ("proponer", "aprobar", "rechazar")),
+        (PedidoService, ("proponer", "aprobar", "rechazar", "recibir")),
         (ActivityLogService, ("log",)),
     ):
         for n in nombres:
@@ -102,6 +103,7 @@ PETICIONES = [
     ("POST", "/pedidos/proponer"),
     ("POST", "/pedidos/1/aprobar"),
     ("POST", "/pedidos/1/rechazar"),
+    ("POST", "/pedidos/1/recibir"),
 ]
 
 

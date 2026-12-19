@@ -54,6 +54,21 @@ async def rechazar_pedido(
     return pedido
 
 
+@router.post("/{id}/recibir", response_model=PedidoOut, dependencies=SOLO_ADMIN)
+async def recibir_pedido(
+        id: int, request: Request,
+        session: AsyncSession = Depends(get_db),
+        current_user: Users = Depends(get_current_user),
+):
+    """Ha llegado la mercancia. 404 si no existe; 409 si no estaba enviado."""
+    pedido = await PedidoService.recibir(session, id, current_user.username, _ip(request))
+    await _apuntar(session, current_user, "RECEIVE_ORDER", id, request)
+    return pedido
+
+
 async def _apuntar(session: AsyncSession, usuario: Users, accion: str, id: int, request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
-    await ActivityLogService.log(session, usuario.username, accion, f"id={id}", ip)
+    await ActivityLogService.log(session, usuario.username, accion, f"id={id}", _ip(request))
+
+
+def _ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"

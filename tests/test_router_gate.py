@@ -30,7 +30,7 @@ PUBLICAS = {
     ("POST", "/auth/login"),   # el huevo y la gallina: sin esto no hay token
 }
 
-# Las 26 restantes. /activity-log/all ademas exige SUPERADMIN, pero eso se
+# Las 27 restantes. /activity-log/all ademas exige SUPERADMIN, pero eso se
 # prueba en su propio fichero: aqui solo se mira que no este abierta.
 PROTEGIDAS = {
     ("GET", "/auth/protected"),
@@ -51,10 +51,11 @@ PROTEGIDAS = {
     ("DELETE", "/ventas/cancelar/{id}"),
     ("GET", "/cancelaciones"),
     ("POST", "/cancelaciones"),
-    ("GET", "/pedidos"),          # los cuatro de /pedidos: 2026-12-19, no estan en el Java
+    ("GET", "/pedidos"),          # los cinco de /pedidos: 2026-12-19, no estan en el Java
     ("POST", "/pedidos/proponer"),
     ("POST", "/pedidos/{id}/aprobar"),
     ("POST", "/pedidos/{id}/rechazar"),
+    ("POST", "/pedidos/{id}/recibir"),
     ("GET", "/activity-log/all"),
     ("GET", "/api/cima/medicamento"),
     ("GET", "/api/cima/buscar"),
@@ -101,7 +102,7 @@ def test_ninguna_ruta_protegida_se_queda_abierta():
 
 @pytest.mark.parametrize("metodo,ruta", sorted(PROTEGIDAS))
 async def test_sin_token_da_401(client, metodo, ruta):
-    """Lo mismo, pero de verdad: 26 peticiones sin cabecera Authorization.
+    """Lo mismo, pero de verdad: 27 peticiones sin cabecera Authorization.
 
     El equivalente de un @ParameterizedTest. El test de arriba lee el
     documento; este ejecuta, y hacen falta los dos: el OpenAPI podria declarar

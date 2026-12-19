@@ -5,13 +5,15 @@
 # datos, y poder comprobarse a mano.
 from collections.abc import Sequence
 from math import ceil
-from typing import Optional
+from typing import NoReturn, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions.custom import EstadoNoPermitidoException, ResourceNotFoundException
 from app.models.pedido_model import Pedido
+from app.repositories.articulo_repository import ArticuloRepository
 from app.repositories.pedido_repository import PedidoRepository
+from app.services.articulo_service import ArticuloService
 
 DIAS_MIRADOS = 28       # cuatro semanas enteras: todos los dias de la semana pesan igual
 DIAS_AVISO = 7          # se pide cuando queda para una semana o menos
@@ -74,9 +76,32 @@ class PedidoService:
     async def _decidir(session: AsyncSession, id: int, estado: str, username: str) -> Pedido:
         pedido = await PedidoRepository.decidir(session, id, estado, username)
         if pedido is None:
-            actual = await PedidoRepository.find_by_id(session, id)
-            if actual is None:
-                raise ResourceNotFoundException(f"Pedido no encontrado: {id}")
-            raise EstadoNoPermitidoException(f"El pedido {id} ya está {actual.estado}")
+            await PedidoService._explicar(session, id)
         await session.commit()
         return pedido
+
+    @staticmethod
+    async def recibir(session: AsyncSession, id: int, username: str, client_ip: str = "unknown") -> Pedido:
+        """Ha llegado la mercancia: sube el stock. Todo en un commit, o nada."""
+        pedido = await PedidoRepository.marcar_recibido(session, id)
+        if pedido is None:
+            await PedidoService._explicar(session, id)
+
+        # Incluso retirados: la caja ha llegado igual, aunque el articulo ya no se venda.
+        articulo = await ArticuloRepository.find_by_codigo_incluso_retirados(session, pedido.codigo)
+        # Se vuelve a leer con la fila bloqueada (FOR UPDATE): una venta a la vez
+        # espera, y ninguna de las dos pisa el stock de la otra.
+        await session.refresh(articulo, with_for_update=True)
+        anterior = articulo.cantidad
+        articulo.cantidad += pedido.cantidad
+        ArticuloService._evento_stock(session, articulo, anterior, "reposicion", username, client_ip)
+        await session.commit()
+        return pedido
+
+    @staticmethod
+    async def _explicar(session: AsyncSession, id: int) -> NoReturn:
+        """Por que no se ha podido cambiar el pedido: 404 si no existe, 409 si no toca."""
+        actual = await PedidoRepository.find_by_id(session, id)
+        if actual is None:
+            raise ResourceNotFoundException(f"Pedido no encontrado: {id}")
+        raise EstadoNoPermitidoException(f"El pedido {id} está {actual.estado}")

@@ -267,8 +267,9 @@ jobs:
             trap 'rm -rf "$DOCKER_CONFIG"' EXIT
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
 
-            docker compose pull app
-            docker compose up -d app
+            # El proveedor simulado va en la misma imagen (2026-12-20).
+            docker compose pull app proveedor
+            docker compose up -d --no-deps app proveedor
 
             # Que el contenedor arranque no significa que la API responda. Se
             # espera hasta 30 s a un 200; si no llega, el job sale ROJO y deja

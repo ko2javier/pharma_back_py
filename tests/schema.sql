@@ -177,7 +177,9 @@ CREATE TABLE pedidos (
   perdidas integer NOT NULL,
   creado_en timestamptz NOT NULL DEFAULT now(),
   decidido_por varchar(50) COLLATE ci_ai,
-  decidido_en timestamptz
+  decidido_en timestamptz,
+  enviado_en timestamptz,     -- cuando el proveedor lo acepto (2026-12-20)
+  recibido_en timestamptz     -- cuando llego y subio el stock (2026-12-20)
 );
 -- Un solo pedido abierto por articulo, y lo impide la base: si no, cada calculo
 -- volveria a pedir lo que ya esta esperando aprobacion o de camino.

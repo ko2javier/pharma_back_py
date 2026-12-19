@@ -195,7 +195,7 @@ async def test_decidir_dos_veces_da_409_y_no_cambia_nada(client, autenticar, ses
     r = await client.post(f"/pedidos/{pedido['id']}/{accion}")
 
     assert r.status_code == 409
-    assert r.json() == {"error": f"El pedido {pedido['id']} ya está rechazado"}
+    assert r.json() == {"error": f"El pedido {pedido['id']} está rechazado"}
     assert (await _todo(sesion, Pedido))[0].estado == "rechazado"
 
 

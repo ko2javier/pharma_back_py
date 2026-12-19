@@ -21,3 +21,5 @@ class PedidoOut(BaseModel):
     creado_en: datetime
     decidido_por: Optional[str] = None
     decidido_en: Optional[datetime] = None
+    enviado_en: Optional[datetime] = None
+    recibido_en: Optional[datetime] = None

@@ -20,6 +20,12 @@ class PedidoRepository:
         return (await session.execute(select(Pedido).order_by(Pedido.id.desc()))).scalars().all()
 
     @staticmethod
+    async def find_aprobados(session: AsyncSession) -> Sequence[Pedido]:
+        """Los que faltan por mandar al proveedor, el mas antiguo primero."""
+        stmt = select(Pedido).where(Pedido.estado == "aprobado").order_by(Pedido.id)
+        return (await session.execute(stmt)).scalars().all()
+
+    @staticmethod
     async def find_by_id(session: AsyncSession, id: int) -> Optional[Pedido]:
         return await session.get(Pedido, id)
 
@@ -76,15 +82,29 @@ class PedidoRepository:
 
     @staticmethod
     async def decidir(session: AsyncSession, id: int, estado: str, username: str) -> Optional[Pedido]:
-        """Pasa de 'propuesto' a otro estado, o None si ya no estaba propuesto.
+        return await PedidoRepository._pasar(
+            session, id, "propuesto", estado, decidido_por=username, decidido_en=func.now())
+
+    @staticmethod
+    async def marcar_enviado(session: AsyncSession, id: int) -> Optional[Pedido]:
+        return await PedidoRepository._pasar(session, id, "aprobado", "enviado", enviado_en=func.now())
+
+    @staticmethod
+    async def marcar_recibido(session: AsyncSession, id: int) -> Optional[Pedido]:
+        return await PedidoRepository._pasar(session, id, "enviado", "recibido", recibido_en=func.now())
+
+    @staticmethod
+    async def _pasar(session: AsyncSession, id: int, de: str, a: str, **datos) -> Optional[Pedido]:
+        """Cambia el estado, o None si el pedido no estaba en 'de'.
 
         Mirar y cambiar en UNA sentencia: con un SELECT y luego un UPDATE, dos
-        personas podrian aprobar y rechazar a la vez el mismo pedido.
+        personas podrian aprobar y rechazar a la vez el mismo pedido, o recibirlo
+        dos veces y sumar el stock dos veces.
         """
         stmt = (
             update(Pedido)
-            .where(Pedido.id == id, Pedido.estado == "propuesto")
-            .values(estado=estado, decidido_por=username, decidido_en=func.now())
+            .where(Pedido.id == id, Pedido.estado == de)
+            .values(estado=a, **datos)
             .returning(Pedido)
         )
         return (await session.execute(stmt)).scalar_one_or_none()

@@ -37,11 +37,12 @@ COPY app/ ./app/
 # pone docker-compose. Una imagen con credenciales dentro es una imagen que no
 # se puede publicar en ningun registro.
 
+# /datos es solo para el contenedor del proveedor simulado (su SQLite).
 # Usuario sin privilegios, como el "spring" del Dockerfile del Java. Si
 # alguien llegara a ejecutar codigo aqui, lo haria como easyfarma y no como
 # root. El chown va ANTES del USER porque despues ya no habria permisos.
 RUN addgroup --system easyfarma && adduser --system --group easyfarma && \
-    chown -R easyfarma:easyfarma /app
+    mkdir /datos && chown -R easyfarma:easyfarma /app /datos
 USER easyfarma:easyfarma
 
 EXPOSE 8001

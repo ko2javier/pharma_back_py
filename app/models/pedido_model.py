@@ -27,3 +27,5 @@ class Pedido(Base):
     creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     decidido_por: Mapped[Optional[str]] = mapped_column(String(50))
     decidido_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    enviado_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    recibido_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

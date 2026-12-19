@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.services.outbox_relay import bucle_relay
+from app.services.pedido_envio import bucle_envio
 
 from app.api.routes.router import api_router
 from app.exceptions.handlers import register_exception_handlers
@@ -39,23 +40,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         # Outbox (3c): el bucle que lleva los eventos de la tabla a Kafka. Solo si
         # hay KAFKA_BOOTSTRAP; vacio = apagado (tests, desarrollo local).
-        tarea = None
+        tareas = []
         if settings.kafka_bootstrap:
-            tarea = asyncio.create_task(bucle_relay(
+            tareas.append(asyncio.create_task(bucle_relay(
                 AsyncSessionLocal,
                 settings.kafka_bootstrap,
                 settings.kafka_topic,
                 settings.outbox_intervalo_s,
-            ))
+            )))
+        # Pedidos (2026-12-20): el bucle que manda los aprobados al proveedor.
+        if settings.proveedor_url:
+            tareas.append(asyncio.create_task(bucle_envio(
+                AsyncSessionLocal,
+                client,
+                settings.proveedor_url,
+                settings.proveedor_intervalo_s,
+            )))
         try:
             yield
         finally:
-            if tarea is not None:
-                tarea.cancel()  # el bucle cierra su productor en su propio finally
-                try:
-                    await tarea
-                except asyncio.CancelledError:
-                    pass
+            for tarea in tareas:
+                tarea.cancel()  # el de la outbox cierra su productor en su propio finally
+            # Se espera a que acaben antes de cerrar el cliente HTTP que usan.
+            await asyncio.gather(*tareas, return_exceptions=True)
     # Al salir del async with se cierran las conexiones: el @PreDestroy.
 
 
