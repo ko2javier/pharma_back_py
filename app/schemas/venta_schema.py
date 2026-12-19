@@ -14,7 +14,10 @@ class LineaTicket(BaseModel):
     """
 
     codigo: str = Field(examples=["8470001234567"])
-    cantidad: int = Field(gt=0, examples=[2])
+    # ANTES: cantidad: int = Field(gt=0, examples=[2])
+    # Con tope desde que se guardan las ventas perdidas: un 3.000.000.000 no cabe
+    # en la columna (500), y un dedo de mas inflaria el pedido al proveedor.
+    cantidad: int = Field(gt=0, le=10_000, examples=[2])
 
 
 class TicketCreate(BaseModel):

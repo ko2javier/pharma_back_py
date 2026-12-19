@@ -45,6 +45,7 @@ from app.api.routes.venta_controller import router as venta_router
 from app.api.routes.venta_cancelada_controller import router as venta_cancelada_router
 from app.api.routes.activity_log_controller import router as activity_log_router
 from app.api.routes.cima_controller import router as cima_router
+from app.api.routes.pedido_controller import router as pedido_router
 from app.api.deps import get_current_user, require_role
 
 api_router = APIRouter()
@@ -91,6 +92,12 @@ api_router.include_router(
 # escriban la misma tabla que /ventas/cancelar.
 api_router.include_router(
     venta_cancelada_router,
+    dependencies=[Depends(get_current_user)],
+)
+
+# /pedidos -> AUTENTICADO; proponer y decidir exigen ADMIN en su controlador.
+api_router.include_router(
+    pedido_router,
     dependencies=[Depends(get_current_user)],
 )
 

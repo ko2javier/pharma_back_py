@@ -19,6 +19,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.exceptions.custom import (
     DuplicateResourceException,
     ExternalServiceException,
+    EstadoNoPermitidoException,
     InsufficientStockException,
     ResourceNotFoundException,
 )
@@ -40,6 +41,12 @@ async def duplicate_resource_handler(
 
 async def insufficient_stock_handler(
     request: Request, exc: InsufficientStockException
+) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"error": str(exc)})
+
+
+async def estado_no_permitido_handler(
+    request: Request, exc: EstadoNoPermitidoException
 ) -> JSONResponse:
     return JSONResponse(status_code=409, content={"error": str(exc)})
 
@@ -74,6 +81,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ResourceNotFoundException, resource_not_found_handler)
     app.add_exception_handler(DuplicateResourceException, duplicate_resource_handler)
     app.add_exception_handler(InsufficientStockException, insufficient_stock_handler)
+    app.add_exception_handler(EstadoNoPermitidoException, estado_no_permitido_handler)
     app.add_exception_handler(StaleDataError, stale_data_handler)
     app.add_exception_handler(ExternalServiceException, external_service_handler)
     app.add_exception_handler(Exception, generic_exception_handler)

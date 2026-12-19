@@ -104,8 +104,8 @@ app at startup naming the variable, instead of failing later with something cryp
 ## Tests
 
 ```bash
-pytest -q                 # 262 tests, ~8 s, no network and no database
-pytest -m integration     # 46 tests against real PostgreSQL and Kafka in Docker (Testcontainers), ~45 s
+pytest -q                 # 283 tests, ~8 s, no network and no database
+pytest -m integration     # 61 tests against real PostgreSQL and Kafka in Docker (Testcontainers), ~45 s
 ```
 
 Every external boundary is mocked in the default run: it never opens a connection to
@@ -137,7 +137,7 @@ Every push to `master` goes to production through `.github/workflows/deploy.yml`
 nothing reaches the server without passing both test suites:
 
 ```
-push ──┬──▶ tests         262 unit and contract tests, mocked database
+push ──┬──▶ tests         283 unit and contract tests, mocked database
        └──▶ integration   real PostgreSQL 18.7 and Kafka 3.7 via Testcontainers
                  │  both must pass
                  ▼
@@ -211,3 +211,8 @@ with the product rows locked and the price taken from the database. The original
 requests, so a closed tab between them left a sale that never reached the stock. Once the
 frontend had moved to it, `/ventas/registrar`, `/ventas/registrar/list` and
 `/articulos/updateStock` were removed.
+
+Restocking is new as well. A sale refused for lack of stock is recorded, so demand for a
+product that ran out is not invisible. `POST /pedidos/proponer` turns four weeks of demand
+into order proposals with a plain formula, and an admin approves or rejects each one. The
+database itself guarantees a single open order per product.

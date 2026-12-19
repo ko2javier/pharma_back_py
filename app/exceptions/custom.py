@@ -43,6 +43,13 @@ class InsufficientStockException(Exception):
     """
 
 
+class EstadoNoPermitidoException(Exception):
+    """NUEVO (2026-12-19). La operacion no toca en el estado actual → 409.
+
+    Por ejemplo, aprobar un pedido que otro ya ha rechazado.
+    """
+
+
 class ExternalServiceException(Exception):
     """Fallo hablando con AEMPS → 502.
 

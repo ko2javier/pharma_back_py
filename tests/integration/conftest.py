@@ -69,8 +69,9 @@ _BD = "pharma"
 # a correr la bateria en dos versiones el dia que toque una subida.
 _IMAGENES = ["postgres:18.7-alpine"]
 
-# Las siete tablas. Solo se usa para vaciarlas entre test y test.
-_TABLAS = ["ventas", "authorities", "ventas_canceladas", "activity_log", "outbox", "articulos", "users"]
+# Todas las tablas. Solo se usa para vaciarlas entre test y test.
+_TABLAS = ["ventas", "authorities", "ventas_canceladas", "activity_log", "outbox",
+           "ventas_perdidas", "pedidos", "articulos", "users"]
 
 
 # -------------------------------------------------------------------------

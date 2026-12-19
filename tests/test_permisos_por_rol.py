@@ -12,11 +12,13 @@ from app.api.routes.activity_log_controller import router as activity_log_router
 from app.api.routes.articulo_controller import router as articulo_router
 from app.api.routes.auth_controller import router as auth_router
 from app.api.routes.cima_controller import router as cima_router
+from app.api.routes.pedido_controller import router as pedido_router
 from app.api.routes.user_controller import router as user_router
 from app.api.routes.venta_cancelada_controller import router as venta_cancelada_router
 from app.api.routes.venta_controller import router as venta_router
 from app.services.activity_log_service import ActivityLogService
 from app.services.articulo_service import ArticuloService
+from app.services.pedido_service import PedidoService
 from app.services.venta_cancelada_service import VentaCanceladaService
 from app.services.venta_service import VentaService
 
@@ -29,6 +31,9 @@ RESTRINGIDAS = {
     ("DELETE", "/ventas/cancelar/{id}"): SOLO_ADMIN,
     # GET /cancelaciones queda ABIERTO a todos los roles: lo usa Estadísticas.
     ("POST", "/cancelaciones"): SOLO_ADMIN,
+    ("POST", "/pedidos/proponer"): SOLO_ADMIN,
+    ("POST", "/pedidos/{id}/aprobar"): SOLO_ADMIN,
+    ("POST", "/pedidos/{id}/rechazar"): SOLO_ADMIN,
 }
 
 METODOS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
@@ -53,13 +58,13 @@ def _todas_las_rutas():
     # 0.141.1 app.routes no aplana los routers incluidos (ver test_router_gate).
     # route.path ya lleva el prefijo del router.
     routers = [articulo_router, user_router, venta_router, venta_cancelada_router,
-               activity_log_router, cima_router, auth_router]
+               activity_log_router, cima_router, auth_router, pedido_router]
     return [r for router in routers for r in router.routes]
 
 
 def test_hay_rutas_alcanzables():
     # Control del propio recorrido: que no quede vacío y verde sin avisar.
-    assert len(_todas_las_rutas()) >= 23
+    assert len(_todas_las_rutas()) >= 27
 
 
 def test_tabla_de_roles_exacta():
@@ -80,6 +85,7 @@ def servicios(monkeypatch):
         (ArticuloService, ("update_item", "get_by_id", "delete_articulo_by_id")),
         (VentaService, ("cancelar_venta",)),
         (VentaCanceladaService, ("obtener_todas", "registrar_cancelacion")),
+        (PedidoService, ("proponer", "aprobar", "rechazar")),
         (ActivityLogService, ("log",)),
     ):
         for n in nombres:
@@ -93,6 +99,9 @@ PETICIONES = [
     ("DELETE", "/articulos/1"),
     ("DELETE", "/ventas/cancelar/1?responsable=x"),
     ("POST", "/cancelaciones"),
+    ("POST", "/pedidos/proponer"),
+    ("POST", "/pedidos/1/aprobar"),
+    ("POST", "/pedidos/1/rechazar"),
 ]
 
 

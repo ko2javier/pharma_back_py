@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.venta_model import Ventas
+from app.models.venta_perdida_model import VentaPerdida
 from app.models.venta_cancelada_model import VentaCancelada, CancellationStatus
 # TU VERSIÓN:
 #     from app.repositories.venta_repository import VentaRepository, VentaCanceladaRepository
@@ -56,9 +57,6 @@ class VentaService:
             },
         )
 
-    # ANTES (hasta el 12/12/2026): async def cancelar_venta(session, id_venta, username_responsable)
-    # Ahora recibe tambien quien lo pide (token) y su IP, para los eventos.
-    # No es lo mismo que username_responsable, que es quien FIRMA la cancelacion.
     @staticmethod
     async def registrar_ticket(session: AsyncSession, username: str, ticket: TicketCreate,
                                client_ip: str = "unknown") -> list[Ventas]:
@@ -68,8 +66,9 @@ class VentaService:
         despues PUT /updateStock): si la segunda no llegaba, quedaba la venta
         hecha y el stock sin tocar.
 
-        No hay rollback escrito: cualquier excepcion sale sin llegar al
-        commit() de abajo, y get_db() cierra la sesion deshaciendolo todo.
+        Cualquier excepcion sale sin llegar al commit() de abajo, y get_db()
+        cierra la sesion deshaciendolo todo. El unico rollback escrito es el de
+        la falta de stock, que ademas deja apuntada la venta perdida.
         """
         articulos = await ArticuloRepository.find_by_codigos_bloqueando(
             session, {linea.codigo for linea in ticket.lineas}
@@ -84,10 +83,23 @@ class VentaService:
             if articulo is None:
                 raise ResourceNotFoundException(f"Artículo no encontrado: {linea.codigo}")
             if articulo.cantidad < linea.cantidad:
-                raise InsufficientStockException(
+                # Las dos cosas, ANTES del rollback: despues, el articulo ya no
+                # tiene sus datos en memoria.
+                error = InsufficientStockException(
                     f"Stock insuficiente de {articulo.nombre}: "
                     f"quedan {articulo.cantidad} y se piden {linea.cantidad}"
                 )
+                perdida = VentaPerdida(codigo=articulo.codigo, pedidas=linea.cantidad,
+                                       disponibles=articulo.cantidad)
+                # Se deshace el ticket entero y despues se guarda, sola, la
+                # venta perdida. Sin el rollback, este commit confirmaria
+                # tambien las lineas anteriores del ticket. OJO: despues del
+                # rollback, quien llama ya no puede leer current_user.username
+                # (MissingGreenlet); hay que haberlo leido antes.
+                await session.rollback()
+                session.add(perdida)
+                await session.commit()
+                raise error
 
             anterior = articulo.cantidad
             # Dos lineas del mismo codigo comparten este objeto, asi que la
@@ -113,6 +125,9 @@ class VentaService:
         await session.commit()
         return nuevas_ventas
 
+    # ANTES (hasta el 12/12/2026): async def cancelar_venta(session, id_venta, username_responsable)
+    # Ahora recibe tambien quien lo pide (token) y su IP, para los eventos.
+    # No es lo mismo que username_responsable, que es quien FIRMA la cancelacion.
     @staticmethod
     async def cancelar_venta(session: AsyncSession, id_venta: int, username_responsable: str,
                              username: str = "unknown", client_ip: str = "unknown") -> None:

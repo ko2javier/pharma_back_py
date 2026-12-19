@@ -93,7 +93,11 @@ async def test_vender_exactamente_todas_las_unidades_esta_permitido(sesion, repo
     assert articulo.cantidad == 0
 
 
-async def test_sin_stock_suficiente_dice_los_dos_numeros_y_no_confirma(sesion, repo):
+async def test_sin_stock_deshace_el_ticket_y_despues_apunta_la_venta_perdida(sesion, repo):
+    orden = []
+    sesion.rollback.side_effect = lambda: orden.append("rollback")
+    sesion.add.side_effect = lambda fila: orden.append(type(fila).__name__)
+    sesion.commit.side_effect = lambda: orden.append("commit")
     repo["bloqueados"].return_value = {CODIGO: construir_articulo(cantidad=2, codigo=CODIGO)}
 
     with pytest.raises(InsufficientStockException) as fallo:
@@ -101,7 +105,7 @@ async def test_sin_stock_suficiente_dice_los_dos_numeros_y_no_confirma(sesion, r
 
     assert "quedan 2" in str(fallo.value)
     assert "se piden 5" in str(fallo.value)
-    sesion.commit.assert_not_awaited()
+    assert orden == ["rollback", "VentaPerdida", "commit"]
 
 
 async def test_un_articulo_inexistente_o_retirado_da_404_y_no_confirma(sesion, repo):

@@ -55,13 +55,6 @@ async def obtener_ventas_por_usuario(username: str, session: AsyncSession = Depe
     return ventas
 
 
-# DELETE /ventas/cancelar/{id}?responsable=... — cancela y mueve al historial.
-#
-# Devuelve 200 con cuerpo vacío, no 204: el Java hace ResponseEntity.ok().build()
-# (VentaController.java:70). El DELETE de /articulos sí es 204. Distintos porque
-# los controladores originales son distintos.
-# Desde el 12/12/2026 sólo ADMIN y SUPERADMIN: el front sólo muestra esto a ellos;
-# antes cualquier token válido podía llamarlo.
 @router.post("/ticket", response_model=list[VentaOut], status_code=status.HTTP_201_CREATED)
 async def registrar_ticket(
         request: Request,
@@ -79,6 +72,13 @@ async def registrar_ticket(
     return await VentaService.registrar_ticket(session, current_user.username, ticket, ip_address)
 
 
+# DELETE /ventas/cancelar/{id}?responsable=... — cancela y mueve al historial.
+#
+# Devuelve 200 con cuerpo vacío, no 204: el Java hace ResponseEntity.ok().build()
+# (VentaController.java:70). El DELETE de /articulos sí es 204. Distintos porque
+# los controladores originales son distintos.
+# Desde el 12/12/2026 sólo ADMIN y SUPERADMIN: el front sólo muestra esto a ellos;
+# antes cualquier token válido podía llamarlo.
 @router.delete("/cancelar/{id}", status_code=status.HTTP_200_OK, dependencies=[Depends(require_role("ADMIN", "SUPERADMIN"))])
 async def cancelar_venta(
         request: Request,
