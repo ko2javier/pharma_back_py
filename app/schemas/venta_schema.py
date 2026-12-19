@@ -5,25 +5,11 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class VentaCreate(BaseModel):
-    """← VentaDTO.java — cuerpo de POST /ventas/registrar y de /ventas/registrar/list.
-
-    No lleva fecha, hora ni username: los pone el servidor (la fecha/hora del sistema
-    y el usuario autenticado del token), igual que hace VentaService.
-    """
-
-    dnicliente: str = Field(examples=["12345678A"])
-    nameproducto: str = Field(examples=["Ibuprofeno 600mg"])
-    cantidad: int = Field(examples=[2])
-    importe: float = Field(examples=[25.90], description="Importe total de la venta (EUR)")
-    codigo: str = Field(examples=["8470001234567"])
-
-
 class LineaTicket(BaseModel):
     """Una linea del ticket: que articulo y cuantas unidades.
 
-    Ni nombre ni importe, a diferencia de VentaCreate: los pone el servidor
-    desde la tabla articulos. Si el importe lo mandara el cliente, bastaria
+    Ni nombre ni importe, a diferencia del VentaDTO del Java: los pone el
+    servidor desde la tabla articulos. Si el importe lo mandara el cliente, bastaria
     con editar la peticion para comprar por 0 euros.
     """
 

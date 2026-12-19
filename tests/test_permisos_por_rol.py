@@ -59,7 +59,7 @@ def _todas_las_rutas():
 
 def test_hay_rutas_alcanzables():
     # Control del propio recorrido: que no quede vacío y verde sin avisar.
-    assert len(_todas_las_rutas()) >= 24
+    assert len(_todas_las_rutas()) >= 23
 
 
 def test_tabla_de_roles_exacta():

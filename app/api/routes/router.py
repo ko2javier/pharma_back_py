@@ -96,7 +96,7 @@ api_router.include_router(
 
 # /activity-log/** -> Java: sólo SUPERADMIN (hasRole("SUPERADMIN"), SecurityConfig:64).
 # Python desde el 12/12/2026: cualquier rol autenticado, con la IP enmascarada.
-# El único de los 25 endpoints que no es "autenticado" a secas, y el primer
+# El único endpoint que no es "autenticado" a secas, y el primer
 # uso real de require_role en el proyecto.
 #
 # Dos detalles de la equivalencia que no son evidentes:

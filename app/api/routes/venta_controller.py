@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, require_role
 from app.core.database import get_db
 from app.models.user_model import Users
-from app.schemas.venta_schema import TicketCreate, VentaCreate, VentaOut
+from app.schemas.venta_schema import TicketCreate, VentaOut
 from app.services.activity_log_service import ActivityLogService
 from app.services.venta_service import VentaService
 
@@ -55,62 +55,6 @@ async def obtener_ventas_por_usuario(username: str, session: AsyncSession = Depe
     return ventas
 
 
-# POST /ventas/registrar — una sola venta.
-#
-# Dos cosas que no son evidentes:
-#
-#   1. Devuelve 200, no 201. /users/insert sí da 201 (UserController.java usa
-#      ResponseEntity.status(CREATED)); aquí el Java hace ResponseEntity.ok
-#      (VentaController.java:54). No es un descuido, es el original.
-#   2. ESTE ENDPOINT NO LO LLAMA NADIE. El carrito del Angular usa sólo
-#      /registrar/list (ventas-user.service.ts:47). Se replica por contrato, pero
-#      no hay frontend que lo valide.
-@router.post("/registrar", response_model=VentaOut)
-async def registrar_venta(
-        request: Request,
-        venta_dto: VentaCreate,
-        session: AsyncSession = Depends(get_db),
-        # Reemplaza al obtenerUsuarioAutenticado() que el Java tenía DENTRO del
-        # @Service leyendo del SecurityContextHolder. Aquí el service no sabe nada
-        # de autenticación: recibe el username ya resuelto.
-        current_user: Users = Depends(get_current_user),
-):
-    """Equivalente a ResponseEntity<Ventas> registrarVenta(VentaDTO)"""
-    # OJO — REGISTRAR UNA VENTA NO DESCUENTA STOCK.
-    #
-    # VentaService.java inyecta articulosRepository y no lo usa en ningún sitio.
-    # Quien descuenta es el FRONTEND, en una segunda petición: el carrito llama a
-    # PUT /articulos/updateStock después de registrar (carritocomponent.ts:157,
-    # actualizarStockBatch).
-    #
-    # Son dos peticiones sin transacción común: si la segunda falla con 409, la
-    # venta ya está registrada y el stock sin tocar. Es deuda real de producción y
-    # se replica tal cual, como el DELETE de /articulos. Si algún día se arregla,
-    # el sitio es el service, descontando dentro de la misma transacción.
-    # ANTES (hasta el 12/12/2026): registrar_venta(session, current_user.username, venta_dto)
-    # La IP viaja al service porque el evento sale en el mismo commit y la lleva.
-    ip_address = request.client.host if request.client else "unknown"
-    return await VentaService.registrar_venta(session, current_user.username, venta_dto, ip_address)
-
-
-# POST /ventas/registrar/list — un ticket entero de una vez.
-# Este sí es el que usa el carrito del Angular.
-@router.post("/registrar/list", response_model=list[VentaOut])
-async def registrar_ventas(
-        request: Request,
-        ventas_dto: list[VentaCreate],
-        session: AsyncSession = Depends(get_db),
-        current_user: Users = Depends(get_current_user),
-):
-    """Equivalente a ResponseEntity<List<Ventas>> registrarVentas(List<VentaDTO>)"""
-    # Un solo commit para todo el lote, en el service: si una venta del ticket
-    # falla, no se guarda ninguna. El Java no lo garantizaba (sin @Transactional,
-    # cada save() iba por su cuenta).
-    # ANTES (hasta el 12/12/2026): registrar_ventas(session, current_user.username, ventas_dto)
-    ip_address = request.client.host if request.client else "unknown"
-    return await VentaService.registrar_ventas(session, current_user.username, ventas_dto, ip_address)
-
-
 # DELETE /ventas/cancelar/{id}?responsable=... — cancela y mueve al historial.
 #
 # Devuelve 200 con cuerpo vacío, no 204: el Java hace ResponseEntity.ok().build()
@@ -128,8 +72,8 @@ async def registrar_ticket(
     """Vende un ticket y descuenta su stock: o se guarda todo, o nada.
 
     404 si un articulo no existe o esta retirado; 409 si no hay unidades.
-    Es la que deben usar los clientes nuevos. /registrar, /registrar/list y
-    PUT /articulos/updateStock quedan para los que aun no hayan cambiado.
+    Es la unica forma de vender. Sustituyo el 2026-12-19 a tres del Java:
+    /ventas/registrar, /ventas/registrar/list y PUT /articulos/updateStock.
     """
     ip_address = request.client.host if request.client else "unknown"
     return await VentaService.registrar_ticket(session, current_user.username, ticket, ip_address)

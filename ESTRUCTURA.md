@@ -265,16 +265,16 @@ y `exceptions/` (`custom.py`, `handlers.py`).
 | GET | `/articulos/All` | autenticado | `ArticuloController` |
 | GET | `/articulos/search/{keyword}` | autenticado | `ArticuloController` |
 | POST | `/articulos/insert` | autenticado | `ArticuloController` |
-| PUT | `/articulos/updateStock` | autenticado (lote) | `ArticuloController` |
+| ~~PUT~~ | ~~`/articulos/updateStock`~~ | **retirado el 2026-12-19** → `/ventas/ticket` | `ArticuloController` |
 | PUT | `/articulos/updateItem` | autenticado | `ArticuloController` |
 | PATCH | `/articulos/{id}/aemps` | autenticado | `ArticuloController` |
 | DELETE | `/articulos/{id}` | autenticado | `ArticuloController` — **borrado lógico desde el 18/10** (`enabled`): el retirado no sale en ningún listado, los tres de arriba dan 404 sobre él y venderlo también (28/11); su código sigue ocupado |
 | DELETE | `/articulos/{id}` | autenticado | `ArticuloController` |
 | GET | `/ventas/all` | autenticado | `VentaController` |
 | GET | `/ventas/{username}` | autenticado | `VentaController` |
-| POST | `/ventas/registrar` | autenticado | `VentaController` |
-| POST | `/ventas/registrar/list` | autenticado (lote) | `VentaController` |
-| POST | `/ventas/ticket` | autenticado | **nuevo (2026-12-19), no está en el Java**: venta + stock + eventos en un commit; el importe lo pone el servidor. Sustituye a `/registrar/list` + `/updateStock`, que siguen hasta que el front publicado use ésta |
+| ~~POST~~ | ~~`/ventas/registrar`~~ | **retirado el 2026-12-19** → `/ventas/ticket` | `VentaController` |
+| ~~POST~~ | ~~`/ventas/registrar/list`~~ | **retirado el 2026-12-19** → `/ventas/ticket` | `VentaController` |
+| POST | `/ventas/ticket` | autenticado | **nuevo (2026-12-19), no está en el Java**: venta + stock + eventos en un commit; el importe lo pone el servidor. Sustituye a `/registrar`, `/registrar/list` y `/updateStock`, retirados el mismo día con el front ya publicado |
 | DELETE | `/ventas/cancelar/{id}?responsable=` | autenticado | `VentaController` |
 | GET | `/cancelaciones` | autenticado | `VentaCanceladaController` |
 | POST | `/cancelaciones` | autenticado | `VentaCanceladaController` |
@@ -706,6 +706,7 @@ escribir una línea:
    falla con 409, la venta ya está registrada y el stock sin tocar. Deuda real de producción;
    se replica tal cual, avisado con un comentario en el endpoint. Si algún día se arregla, el
    sitio es el service, descontando dentro de la misma transacción.
+   **Arreglado el 2026-12-19** con `POST /ventas/ticket`; las tres peticiones antiguas ya no existen.
 2. **Dos de los siete endpoints están muertos.** `POST /ventas/registrar` (singular) y
    `POST /cancelaciones` no los llama nadie en todo el Angular: el carrito usa sólo
    `/registrar/list` (`ventas-user.service.ts:47`), y `registrarCancelacion` existe en
@@ -1081,7 +1082,7 @@ versión exacta que dé `SELECT VERSION()` en Aiven. `mysql:8.4` a secas es el �
 
 **Comprobado en Aiven el 13/10:** `SELECT COUNT(*) FROM ventas WHERE nameproducto IS NULL OR
 dnicliente IS NULL` → **0**. Las dos últimas filas son un riesgo latente, no un fallo activo. Por
-la API de Python no puede entrar un NULL (`VentaCreate` exige los dos campos); por el Java, sin
+la API de Python no puede entrar un NULL (`TicketCreate` exige el DNI y el nombre lo pone el servidor); por el Java, sin
 comprobar. Ninguna se ha arreglado: está en la bitácora.
 
 Menores, sin efecto: `authorities.id`, `ventas_canceladas.id` y `activity_log.id` son `bigint`
@@ -1177,7 +1178,7 @@ volver a hacerlo.*
 **Estado en una línea:** *(2026-10-11)* **los 25 endpoints vivos** (`/auth` ×2 +
 `/articulos` ×7 + `/users` ×5 + `/ventas` ×5 + `/cancelaciones` ×2 + `/activity-log` ×1 +
 `/api/cima` ×3). **No queda código de negocio pendiente, y desde el 2026-10-11 tampoco tests**: 195 en verde
-(§9 bis). **El paso 14 se cerró el 2026-10-12**: tras el ejercicio de AWS (§11, ya desmontado) la API corre en Hetzner con la imagen de `ghcr.io`, y el workflow ejecuta los 195 tests antes de publicarla. *(2026-10-13)* Nivel 3 empezado: 3 tests contra MySQL real en 8.0.45 y 8.4 (§9 ter). *(2026-10-18)* El despliegue es automatico (job `deploy` por SSH, por SHA del commit) y el nivel 3 corre en la CI. *(2026-10-18)* **Borrado lógico de artículos** (columna `enabled`, añadida a mano en Aiven) y **cancelar una venta repone el stock**, esté el artículo activo o retirado: 200 tests + 24 de integración. *(2026-11-28)* **La base pasa a Postgres 18.7** en el VPS (Aiven apaga su MySQL); collation con 7 tests; la venta sin `nameproducto` se cancela con el nombre del artículo; revisión de fondo del borrado lógico: usuarios borrados que seguían visibles y con token válido, ventas de retirados y la lista de ventas que un NULL tumbaba, arreglados. **202 tests + 36 de integración.** Lo que queda: el test del bloqueo optimista y el microservicio de IA.
+(§9 bis). **El paso 14 se cerró el 2026-10-12**: tras el ejercicio de AWS (§11, ya desmontado) la API corre en Hetzner con la imagen de `ghcr.io`, y el workflow ejecuta los 195 tests antes de publicarla. *(2026-10-13)* Nivel 3 empezado: 3 tests contra MySQL real en 8.0.45 y 8.4 (§9 ter). *(2026-10-18)* El despliegue es automatico (job `deploy` por SSH, por SHA del commit) y el nivel 3 corre en la CI. *(2026-10-18)* **Borrado lógico de artículos** (columna `enabled`, añadida a mano en Aiven) y **cancelar una venta repone el stock**, esté el artículo activo o retirado: 200 tests + 24 de integración. *(2026-11-28)* **La base pasa a Postgres 18.7** en el VPS (Aiven apaga su MySQL); collation con 7 tests; la venta sin `nameproducto` se cancela con el nombre del artículo; revisión de fondo del borrado lógico: usuarios borrados que seguían visibles y con token válido, ventas de retirados y la lista de ventas que un NULL tumbaba, arreglados. **202 tests + 36 de integración.** *(2026-12-19)* Vender es una sola petición (`POST /ventas/ticket`) y se retiran las tres antiguas: **23 endpoints, 262 tests + 46 de integración.** Lo que queda: el test del bloqueo optimista y el microservicio de IA.
 
 | Paso | Qué falta | Ficheros vacíos |
 |---|---|---|

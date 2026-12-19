@@ -13,7 +13,6 @@ from app.services.outbox_service import OutboxService
 # que el @Service del Java), y el controlador se queda sin un solo try/except
 # porque handlers.py las traduce sola. Es lo que hacía @RestControllerAdvice.
 from app.exceptions.custom import (
-    InsufficientStockException,
     ResourceNotFoundException,
 )
 
@@ -49,49 +48,6 @@ class ArticuloService:
     @staticmethod
     async def search_by_keyword(session: AsyncSession, keyword: str) -> Sequence[Articulos]:
         return await ArticuloRepository.find_by_nombre_containing(session, keyword)
-
-    # ANTES (hasta el 12/12/2026): async def update_stock_batch(session, updates)
-    # Ahora recibe tambien quien llama y su IP, que van en el sobre del evento.
-    @staticmethod
-    async def update_stock_batch(session: AsyncSession, updates: list[ArticuloUpdate],
-                                 username: str = "unknown", client_ip: str = "unknown") -> list[Articulos]:
-        """
-        Equivalente al @Transactional.
-        En FastAPI con SQLAlchemy, la sesión ya es una transacción abierta.
-        Si algo falla (raise ValueError), la petición HTTP devolverá un error y
-        el commit() nunca se ejecutará, haciendo un rollback automático de todo el lote.
-        """
-        articulos_actualizados = []
-
-        for update in updates:
-            articulo = await ArticuloRepository.find_by_codigo(session, update.codigo)
-
-            # TU VERSIÓN (obsoleta — un solo raise para dos motivos distintos):
-            #     if not articulo or articulo.cantidad < update.cantidad_vendida:
-            #         raise ValueError(f"Artículo no encontrado o cantidad insuficiente: {update.codigo}")
-            #
-            # Es la traducción literal del Java (ArticuloService.java:38-40), pero
-            # allí daba igual porque los dos casos acababan en el mismo 500. Aquí
-            # sí importa: "no existe" es un 404 y "no hay stock" un 409, y no se
-            # puede distinguir después si vienen en la misma excepción.
-            if not articulo:
-                raise ResourceNotFoundException(f"Artículo no encontrado: {update.codigo}")
-            if articulo.cantidad < update.cantidad_vendida:
-                raise InsufficientStockException(
-                    f"Stock insuficiente de {articulo.nombre}: "
-                    f"quedan {articulo.cantidad} y se piden {update.cantidad_vendida}"
-                )
-
-            anterior = articulo.cantidad
-            articulo.cantidad -= update.cantidad_vendida
-            # NUEVO (2026-12-12): un stock.changed por articulo, en el mismo
-            # commit que el descuento. Motivo "venta" porque esta puerta solo la
-            # llama el carrito (ver el comentario del endpoint).
-            ArticuloService._evento_stock(session, articulo, anterior, "venta", username, client_ip)
-            articulos_actualizados.append(articulo)
-
-        await session.commit()
-        return articulos_actualizados
 
     # ANTES (hasta el 12/12/2026): async def update_item(session, cambios)
     # Ahora recibe tambien quien llama y su IP, para los eventos.

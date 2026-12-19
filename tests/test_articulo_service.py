@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.exceptions.custom import (
-    InsufficientStockException,
     ResourceNotFoundException,
 )
 from app.repositories.articulo_repository import ArticuloRepository
@@ -42,93 +41,6 @@ def repo(monkeypatch):
     # necesitan un articulo lo siguen poniendo con return_value.
     espias["find_by_codigo"].return_value = None
     return espias
-
-
-# -------------------------------------------------------------------------
-# update_stock_batch: el carrito
-# -------------------------------------------------------------------------
-async def test_descuenta_la_cantidad_vendida_de_cada_articulo(sesion, repo):
-    articulo = construir_articulo(cantidad=50)
-    repo["find_by_codigo"].return_value = articulo
-
-    resultado = await ArticuloService.update_stock_batch(
-        sesion, [ArticuloUpdate(codigo="8470001234567", cantidad_vendida=3)]
-    )
-
-    assert articulo.cantidad == 47
-    assert resultado == [articulo]
-
-
-async def test_un_articulo_inexistente_corta_el_lote_entero(sesion, repo):
-    """Y ANTES del commit, que es lo importante: el bucle lanza, el commit
-    nunca se ejecuta y SQLAlchemy manda ROLLBACK al cerrar la sesion. Si el
-    commit estuviera dentro del bucle, media venta quedaria aplicada."""
-    repo["find_by_codigo"].side_effect = [construir_articulo(cantidad=50), None]
-
-    with pytest.raises(ResourceNotFoundException):
-        await ArticuloService.update_stock_batch(
-            sesion,
-            [
-                ArticuloUpdate(codigo="8470001234567", cantidad_vendida=1),
-                ArticuloUpdate(codigo="NOEXISTE", cantidad_vendida=1),
-            ],
-        )
-
-    sesion.commit.assert_not_awaited()
-
-
-async def test_el_stock_insuficiente_es_una_excepcion_distinta(sesion, repo):
-    """En el Java los dos motivos iban en el mismo RuntimeException con el
-    mensaje "Artículo no encontrado o cantidad insuficiente", y los dos
-    acababan en 500. Separarlos es lo que permite el 404 y el 409."""
-    repo["find_by_codigo"].return_value = construir_articulo(cantidad=2)
-
-    with pytest.raises(InsufficientStockException) as fallo:
-        await ArticuloService.update_stock_batch(
-            sesion, [ArticuloUpdate(codigo="8470001234567", cantidad_vendida=5)]
-        )
-
-    # El mensaje dice los dos numeros: es lo que el vendedor necesita leer.
-    assert "quedan 2" in str(fallo.value)
-    assert "se piden 5" in str(fallo.value)
-    sesion.commit.assert_not_awaited()
-
-
-async def test_vender_exactamente_todas_las_unidades_esta_permitido(sesion, repo):
-    """El limite exacto. La condicion es "<", no "<=": con 2 unidades se
-    pueden vender 2 y el stock queda a 0."""
-    articulo = construir_articulo(cantidad=2)
-    repo["find_by_codigo"].return_value = articulo
-
-    await ArticuloService.update_stock_batch(
-        sesion, [ArticuloUpdate(codigo="8470001234567", cantidad_vendida=2)]
-    )
-
-    assert articulo.cantidad == 0
-
-
-async def test_un_lote_vacio_no_falla_y_no_devuelve_nada(sesion, repo):
-    # El controlador convierte esta lista vacia en el 404 "No se actualizaron
-    # artículos". El service no opina: no es un error suyo.
-    resultado = await ArticuloService.update_stock_batch(sesion, [])
-
-    assert resultado == []
-    repo["find_by_codigo"].assert_not_awaited()
-
-
-async def test_el_commit_se_hace_una_sola_vez_para_todo_el_lote(sesion, repo):
-    repo["find_by_codigo"].return_value = construir_articulo(cantidad=50)
-
-    await ArticuloService.update_stock_batch(
-        sesion,
-        [
-            ArticuloUpdate(codigo="A", cantidad_vendida=1),
-            ArticuloUpdate(codigo="B", cantidad_vendida=1),
-            ArticuloUpdate(codigo="C", cantidad_vendida=1),
-        ],
-    )
-
-    assert sesion.commit.await_count == 1
 
 
 # -------------------------------------------------------------------------
@@ -188,7 +100,7 @@ async def test_insertar_pone_el_codigo_generado_y_no_el_del_cliente(sesion, repo
 # update_item y link_aemps
 # -------------------------------------------------------------------------
 async def test_update_item_solo_toca_cantidad_y_precio(sesion, repo):
-    """Reutiliza el mismo DTO que updateStock, pero lee otros campos. El
+    """El
     nombre y la categoria NO se tocan aunque vengan en el JSON: en el Java
     tampoco."""
     articulo = construir_articulo(nombre="Ibuprofeno 600mg", cantidad=50, precio=12.95)
@@ -245,35 +157,6 @@ async def test_borrar_un_articulo_lo_retira_y_no_lo_borra(sesion, repo):
 # -------------------------------------------------------------------------
 def _eventos(sesion):
     return [c.args[0] for c in sesion.add.call_args_list]
-
-
-async def test_update_stock_emite_un_stock_changed_por_articulo_con_motivo_venta(sesion, repo):
-    repo["find_by_codigo"].return_value = construir_articulo(cantidad=50)
-
-    await ArticuloService.update_stock_batch(
-        sesion, [ArticuloUpdate(codigo="8470001234567", cantidad_vendida=3)], "vendedor7", "10.0.0.5"
-    )
-
-    (evento,) = _eventos(sesion)
-    assert evento.event_type == "stock.changed"
-    assert evento.clave == "8470001234567"
-    assert evento.sobre["username"] == "vendedor7"
-    assert evento.sobre["client_ip"] == "10.0.0.5"
-    assert evento.sobre["data"] == {
-        "codigo": "8470001234567", "cantidad_anterior": 50, "cantidad_nueva": 47, "motivo": "venta",
-    }
-
-
-async def test_update_stock_sin_stock_suficiente_no_deja_eventos_ni_commit(sesion, repo):
-    repo["find_by_codigo"].return_value = construir_articulo(cantidad=2)
-
-    with pytest.raises(InsufficientStockException):
-        await ArticuloService.update_stock_batch(
-            sesion, [ArticuloUpdate(codigo="8470001234567", cantidad_vendida=5)]
-        )
-
-    assert _eventos(sesion) == []
-    sesion.commit.assert_not_awaited()
 
 
 async def test_update_item_solo_cantidad_emite_solo_stock_changed_ajuste(sesion, repo):

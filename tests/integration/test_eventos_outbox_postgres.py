@@ -5,7 +5,7 @@
 # no deja eventos huerfanos.
 from datetime import date, time
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.models.articulo_model import Articulos
 from app.models.outbox_model import Outbox
@@ -63,34 +63,6 @@ async def test_cancelar_una_venta_que_no_existe_no_deja_eventos(client, autentic
 
     assert r.status_code == 404
     assert await _outbox(sesion) == []
-
-
-async def test_update_stock_con_stock_insuficiente_no_deja_ni_una_fila_en_la_outbox(client, autenticar, sesion):
-    """El primer articulo del lote SI se puede descontar; el segundo no. Si los
-    eventos se guardaran por separado, quedaria uno huerfano en la outbox."""
-    await _preparar(sesion, cantidad=10)
-    autenticar()
-
-    r = await client.put("/articulos/updateStock", json=[
-        {"codigo": CODIGO, "cantidadVendida": 4},
-        {"codigo": CODIGO, "cantidadVendida": 50},
-    ])
-
-    assert r.status_code == 409
-    assert await _cantidad(sesion) == 10
-    assert await _outbox(sesion) == []
-
-
-async def test_update_stock_correcto_guarda_un_stock_changed_por_articulo(client, autenticar, sesion):
-    await _preparar(sesion, cantidad=10)
-    autenticar()
-
-    r = await client.put("/articulos/updateStock", json=[{"codigo": CODIGO, "cantidadVendida": 4}])
-
-    assert r.status_code == 200
-    (fila,) = await _outbox(sesion)
-    assert fila.event_type == "stock.changed"
-    assert fila.sobre["data"] == {"codigo": CODIGO, "cantidad_anterior": 10, "cantidad_nueva": 6, "motivo": "venta"}
 
 
 async def test_update_item_con_cantidad_y_precio_nuevos_guarda_los_dos_eventos(client, autenticar, sesion):

@@ -53,7 +53,7 @@ class ArticuloRepository:
 
     @staticmethod
     async def find_by_codigo(session: AsyncSession, codigo: str) -> Articulos | None:
-        # Para LEER (updateStock, updateItem). Para saber si un codigo esta
+        # Para LEER (updateItem). Para saber si un codigo esta
         # libre NO sirve: eso es codigo_en_uso.
         stmt = select(Articulos).where(Articulos.codigo == codigo, _ACTIVO)
         result = await session.execute(stmt)

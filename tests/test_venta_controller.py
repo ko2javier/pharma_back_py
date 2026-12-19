@@ -1,30 +1,23 @@
 # tests/test_venta_controller.py
 #
-# NIVEL 2: los 5 endpoints de /ventas.
+# NIVEL 2: los 4 endpoints de /ventas.
 #
 # El valor de este fichero esta en los codigos, que son un muestrario de
 # incoherencias del Java que hay que replicar tal cual:
 #
 #   GET  /ventas/all          lista vacia -> 204   (pero /cancelaciones da 200 [])
-#   POST /ventas/registrar    exito       -> 200   (pero /users/insert da 201)
 #   DELETE /ventas/cancelar/1 exito       -> 200 con cuerpo vacio (no 204)
 #
-# Y dos cosas que no son codigos:
-#   * Registrar una venta NO descuenta stock. El Java inyecta el repositorio
-#     de articulos en VentaService y no lo usa; el descuento lo hace el
-#     frontend en una segunda peticion (carritocomponent.ts:157 ->
-#     PUT /articulos/updateStock). Si esa segunda falla, la venta queda
-#     registrada y el stock sin tocar. Es deuda real de produccion y se
-#     replica; aqui solo se deja constancia. Desde el 2026-12-19 la arregla
-#     POST /ventas/ticket, que hace las dos cosas en un commit.
+# Y una cosa que no es un codigo:
 #   * El 'responsable' de la cancelacion llega por query param y el Java no lo
 #     valida: se puede firmar con el nombre de otro. Por eso el CANCEL_SALE
 #     guarda el username DEL TOKEN, que es otra cosa distinta a proposito.
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.orm.exc import StaleDataError
 
-from app.exceptions.custom import ResourceNotFoundException
+from app.exceptions.custom import InsufficientStockException, ResourceNotFoundException
 from app.services.venta_service import VentaService
 from tests.conftest import construir_venta
 
@@ -32,21 +25,12 @@ from tests.conftest import construir_venta
 @pytest.fixture
 def servicio(monkeypatch):
     espias = {}
-    for nombre in ("get_all", "get_all_by_username", "registrar_venta",
-                   "registrar_ventas", "registrar_ticket", "cancelar_venta"):
+    for nombre in ("get_all", "get_all_by_username", "registrar_ticket",
+                   "cancelar_venta"):
         espia = AsyncMock()
         monkeypatch.setattr(VentaService, nombre, espia)
         espias[nombre] = espia
     return espias
-
-
-VENTA_JSON = {
-    "dnicliente": "12345678A",
-    "nameproducto": "Ibuprofeno 600mg",
-    "cantidad": 2,
-    "importe": 25.90,
-    "codigo": "8470001234567",
-}
 
 
 # -------------------------------------------------------------------------
@@ -121,57 +105,6 @@ async def test_usuario_sin_ventas_da_204(client, autenticar, servicio):
 
 
 # -------------------------------------------------------------------------
-# POST /ventas/registrar  y  POST /ventas/registrar/list
-# -------------------------------------------------------------------------
-async def test_registrar_una_venta_devuelve_200_y_no_201(client, autenticar, servicio):
-    autenticar()
-    servicio["registrar_venta"].return_value = construir_venta()
-
-    r = await client.post("/ventas/registrar", json=VENTA_JSON)
-
-    assert r.status_code == 200
-
-
-async def test_el_vendedor_sale_del_token_y_no_del_cuerpo(client, autenticar, servicio):
-    """VentaCreate no declara username, fecha ni hora: los pone el servidor. Si
-    el cliente pudiera elegirlos, cualquiera firmaria ventas a nombre de otro
-    con un curl."""
-    autenticar(username="vendedor7")
-    servicio["registrar_venta"].return_value = construir_venta()
-
-    await client.post("/ventas/registrar", json={**VENTA_JSON, "username": "otro"})
-
-    # registrar_venta(session, username, venta_dto)
-    assert servicio["registrar_venta"].await_args.args[1] == "vendedor7"
-
-
-async def test_registrar_una_lista_devuelve_200_con_todas(client, autenticar, servicio):
-    """Este es el que usa el carrito de verdad; el singular esta muerto."""
-    autenticar()
-    servicio["registrar_ventas"].return_value = [construir_venta(id=1), construir_venta(id=2)]
-
-    r = await client.post("/ventas/registrar/list", json=[VENTA_JSON, VENTA_JSON])
-
-    assert r.status_code == 200
-    assert len(r.json()) == 2
-
-
-async def test_registrar_no_toca_el_stock(client, autenticar, servicio):
-    """Deja constancia de la deuda: el endpoint de ventas no llama a nada de
-    articulos. El descuento lo hace el frontend en una segunda peticion, sin
-    transaccion comun. Si algun dia alguien "arregla" esto, este test se cae y
-    obliga a mirar si el Angular dejo de mandar su PUT /updateStock, que
-    entonces descontaria dos veces."""
-    autenticar()
-    servicio["registrar_venta"].return_value = construir_venta()
-
-    await client.post("/ventas/registrar", json=VENTA_JSON)
-
-    # Solo se llamo al service de ventas, a ningun otro.
-    servicio["registrar_venta"].assert_awaited_once()
-
-
-# -------------------------------------------------------------------------
 # DELETE /ventas/cancelar/{id}
 # -------------------------------------------------------------------------
 async def test_cancelar_devuelve_200_con_cuerpo_vacio(client, autenticar, servicio):
@@ -236,17 +169,6 @@ async def test_si_la_cancelacion_falla_no_se_registra_nada(client, autenticar, s
     log.assert_not_awaited()
 
 
-async def test_registrar_pasa_la_ip_al_service_para_el_evento(client, autenticar, servicio):
-    """NUEVO (2026-12-12): el evento lleva client_ip, y solo el endpoint la conoce."""
-    autenticar()
-    servicio["registrar_ventas"].return_value = [construir_venta()]
-
-    await client.post("/ventas/registrar/list", json=[VENTA_JSON])
-
-    # registrar_ventas(session, username, dto, client_ip)
-    assert servicio["registrar_ventas"].await_args.args[3]
-
-
 # -------------------------------------------------------------------------
 # POST /ventas/ticket (2026-12-19): venta y stock en una sola peticion
 # -------------------------------------------------------------------------
@@ -278,3 +200,22 @@ async def test_un_ticket_mal_formado_da_422_y_no_llega_al_service(client, autent
 
     assert r.status_code == 422
     servicio["registrar_ticket"].assert_not_awaited()
+
+
+@pytest.mark.parametrize("error,codigo,texto", [
+    (ResourceNotFoundException("Artículo no encontrado: 1"), 404, "Artículo no encontrado: 1"),
+    (InsufficientStockException("Stock insuficiente de X"), 409, "Stock insuficiente de X"),
+    (StaleDataError("version mismatch"), 409, "otro usuario"),
+], ids=["no_existe", "sin_stock", "bloqueo_optimista"])
+async def test_los_fallos_del_ticket_salen_con_su_codigo_y_la_clave_error(
+    client, autenticar, servicio, error, codigo, texto
+):
+    """El 409 tiene aviso propio en el carrito del Angular (STOCK_CAMBIADO)."""
+    autenticar()
+    servicio["registrar_ticket"].side_effect = error
+
+    r = await client.post("/ventas/ticket", json={
+        "dnicliente": "99999001S", "lineas": [{"codigo": "1", "cantidad": 1}]})
+
+    assert r.status_code == codigo
+    assert texto in r.json()["error"]

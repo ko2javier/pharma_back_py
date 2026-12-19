@@ -188,35 +188,6 @@ async def _fila(sesion, codigo: str):
     )).one()
 
 
-async def test_update_stock_de_un_retirado_da_404_y_no_toca_el_stock(client, autenticar, sesion):
-    ids = await _preparar(sesion)
-    autenticar()
-    await client.delete(f"/articulos/{ids['a']}")
-    antes = await _fila(sesion, CODIGO_BORRADO)
-
-    r = await client.put("/articulos/updateStock", json=[{"codigo": CODIGO_BORRADO, "cantidadVendida": 1}])
-
-    assert r.status_code == 404
-    assert await _fila(sesion, CODIGO_BORRADO) == antes
-
-
-async def test_update_stock_en_lote_con_un_retirado_no_toca_ni_el_activo(client, autenticar, sesion):
-    """El lote es una transaccion: si un codigo da 404, el activo que iba
-    delante tampoco se descuenta."""
-    ids = await _preparar(sesion)
-    autenticar()
-    await client.delete(f"/articulos/{ids['a']}")
-    activo_antes = await _fila(sesion, CODIGO_INTACTO)
-
-    r = await client.put("/articulos/updateStock", json=[
-        {"codigo": CODIGO_INTACTO, "cantidadVendida": 1},
-        {"codigo": CODIGO_BORRADO, "cantidadVendida": 1},
-    ])
-
-    assert r.status_code == 404
-    assert await _fila(sesion, CODIGO_INTACTO) == activo_antes
-
-
 async def test_update_item_de_un_retirado_da_404_y_no_lo_modifica(client, autenticar, sesion):
     ids = await _preparar(sesion)
     autenticar()

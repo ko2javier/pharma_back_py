@@ -9,19 +9,21 @@
 # venta duplicada (en ventas y en canceladas), desaparecida de las dos, o el
 # stock repuesto sin cancelacion. Por HTTP esto no se ve: el codigo seria 200
 # igual.
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import AsyncMock
 
 import pytest
 
-from app.exceptions.custom import ResourceNotFoundException
+from app.exceptions.custom import InsufficientStockException, ResourceNotFoundException
 from app.models.venta_cancelada_model import CancellationStatus
 from app.repositories.articulo_repository import ArticuloRepository
 from app.repositories.venta_cancelada_repository import VentaCanceladaRepository
 from app.repositories.venta_repository import VentaRepository
-from app.schemas.venta_schema import VentaCreate
+from app.schemas.venta_schema import LineaTicket, TicketCreate
 from app.services.venta_service import VentaService
 from tests.conftest import construir_articulo, construir_venta
+
+CODIGO = "8470001234567"
 
 
 @pytest.fixture
@@ -40,83 +42,110 @@ def repo(monkeypatch):
     espia_articulo = AsyncMock(return_value=construir_articulo(cantidad=50))
     monkeypatch.setattr(ArticuloRepository, "find_by_codigo_incluso_retirados", espia_articulo)
     espias["articulo"] = espia_articulo
-    # NUEVO (2026-11-28): registrar comprueba que el articulo esta ACTIVO con
-    # find_by_codigo. Sin este espia, ese repositorio corria contra la sesion
-    # falsa, devolvia una corrutina sin esperar -- que cuenta como "verdadero" --
-    # y la comprobacion pasaba por casualidad (lo delataban 3 RuntimeWarning
-    # "coroutine ... was never awaited").
-    espia_activo = AsyncMock(return_value=construir_articulo(cantidad=50))
-    monkeypatch.setattr(ArticuloRepository, "find_by_codigo", espia_activo)
-    espias["activo"] = espia_activo
+    # Los articulos que registrar_ticket bloquea: {codigo: articulo}.
+    espia_bloqueados = AsyncMock(return_value={CODIGO: construir_articulo(cantidad=50, codigo=CODIGO, precio=12.95)})
+    monkeypatch.setattr(ArticuloRepository, "find_by_codigos_bloqueando", espia_bloqueados)
+    espias["bloqueados"] = espia_bloqueados
     return espias
 
 
-VENTA_DTO = VentaCreate(
-    dnicliente="12345678A",
-    nameproducto="Ibuprofeno 600mg",
-    cantidad=2,
-    importe=25.90,
-    codigo="8470001234567",
-)
+def _ticket(*cantidades: int, codigo: str = CODIGO) -> TicketCreate:
+    return TicketCreate(dnicliente="99999001S",
+                        lineas=[LineaTicket(codigo=codigo, cantidad=n) for n in cantidades])
+
+
+def _eventos(sesion, tipo: str):
+    """Las filas Outbox de ese tipo que el service anadio a la sesion falsa."""
+    return [c.args[0] for c in sesion.add.call_args_list if c.args[0].event_type == tipo]
 
 
 # -------------------------------------------------------------------------
-# registrar
+# registrar_ticket (2026-12-19). Que se deshace todo si algo falla, y las
+# compras a la vez, se prueban contra Postgres en test_ticket_postgres.py.
 # -------------------------------------------------------------------------
-async def test_la_fecha_y_la_hora_las_pone_el_servidor(sesion, repo):
-    """VentaCreate no las declara. Si viniesen del cliente, se podrian
-    registrar ventas con fecha de ayer para cuadrar una caja."""
-    venta = await VentaService.registrar_venta(sesion, "vendedor7", VENTA_DTO)
+async def test_fecha_hora_vendedor_nombre_e_importe_los_pone_el_servidor(sesion, repo):
+    (venta,) = await VentaService.registrar_ticket(sesion, "vendedor7", _ticket(2))
 
     assert venta.fecha == date.today()
     assert venta.hora is not None
     assert venta.username == "vendedor7"
+    assert venta.nameproducto == repo["bloqueados"].return_value[CODIGO].nombre
+    assert venta.importe == 25.90
 
 
-async def test_registrar_una_lista_hace_un_solo_commit(sesion, repo):
-    """Las tres ventas del carrito entran o no entra ninguna. Con un commit
-    por iteracion, un fallo en la tercera dejaria las dos primeras cobradas."""
-    await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO, VENTA_DTO, VENTA_DTO])
+async def test_tres_lineas_un_solo_commit_y_al_final(sesion, repo):
+    orden = []
+    repo["save"].side_effect = lambda *_: orden.append("save")
+    sesion.commit.side_effect = lambda: orden.append("commit")
 
-    assert repo["save"].await_count == 3
-    assert sesion.commit.await_count == 1
+    await VentaService.registrar_ticket(sesion, "vendedor7", _ticket(1, 1, 1))
 
-
-async def test_registrar_no_toca_el_stock(sesion, repo):
-    """Deja constancia de la deuda heredada del Java: VentaService inyecta el
-    repositorio de articulos y no lo usa. El descuento lo hace el frontend en
-    una segunda peticion a /articulos/updateStock, sin transaccion comun — si
-    esa segunda falla, la venta queda registrada y el stock sin tocar."""
-    venta = await VentaService.registrar_venta(sesion, "vendedor7", VENTA_DTO)
-
-    # El objeto creado no tiene ni rastro del articulo: solo copia el codigo.
-    assert venta.codigo == "8470001234567"
-    assert repo["save"].await_count == 1
+    assert orden == ["save", "save", "save", "commit"]
 
 
-async def test_registrar_un_articulo_retirado_o_inexistente_da_404_sin_guardar(sesion, repo):
-    """find_by_codigo filtra los retirados, asi que para el service un
-    retirado y un codigo que no existe son lo mismo: None -> 404. Que el filtro
-    funcione de verdad lo fijan los tests de integracion."""
-    repo["activo"].return_value = None
+async def test_vender_exactamente_todas_las_unidades_esta_permitido(sesion, repo):
+    """El limite exacto: la condicion es "<", no "<="."""
+    articulo = construir_articulo(cantidad=2, codigo=CODIGO)
+    repo["bloqueados"].return_value = {CODIGO: articulo}
+
+    await VentaService.registrar_ticket(sesion, "vendedor7", _ticket(2))
+
+    assert articulo.cantidad == 0
+
+
+async def test_sin_stock_suficiente_dice_los_dos_numeros_y_no_confirma(sesion, repo):
+    repo["bloqueados"].return_value = {CODIGO: construir_articulo(cantidad=2, codigo=CODIGO)}
+
+    with pytest.raises(InsufficientStockException) as fallo:
+        await VentaService.registrar_ticket(sesion, "vendedor7", _ticket(5))
+
+    assert "quedan 2" in str(fallo.value)
+    assert "se piden 5" in str(fallo.value)
+    sesion.commit.assert_not_awaited()
+
+
+async def test_un_articulo_inexistente_o_retirado_da_404_y_no_confirma(sesion, repo):
+    repo["bloqueados"].return_value = {}
 
     with pytest.raises(ResourceNotFoundException):
-        await VentaService.registrar_venta(sesion, "vendedor7", VENTA_DTO)
+        await VentaService.registrar_ticket(sesion, "vendedor7", _ticket(1))
 
     repo["save"].assert_not_awaited()
     sesion.commit.assert_not_awaited()
 
 
-async def test_un_retirado_en_el_lote_no_deja_guardar_ninguna_venta(sesion, repo):
-    """El tercero del carrito esta retirado: 404 y sin commit, asi que las dos
-    primeras ventas tampoco se confirman."""
-    otro = construir_articulo(cantidad=50)
-    repo["activo"].side_effect = [otro, otro, None]
+async def test_cada_linea_deja_su_venta_y_su_stock_con_el_mismo_ticket(sesion, repo):
+    await VentaService.registrar_ticket(sesion, "vendedor7", _ticket(2, 3), "10.0.0.5")
 
-    with pytest.raises(ResourceNotFoundException):
-        await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO, VENTA_DTO, VENTA_DTO])
+    ventas, stock = _eventos(sesion, "sale.registered"), _eventos(sesion, "stock.changed")
+    assert (len(ventas), len(stock)) == (2, 2)
+    assert {e.clave for e in ventas + stock} == {CODIGO}
+    assert len({e.sobre["ticket_id"] for e in ventas}) == 1
+    assert ventas[0].sobre["ticket_id"] is not None
+    assert len({e.event_id for e in ventas + stock}) == 4
+    # La segunda linea parte de lo que dejo la primera: 50 -> 48 -> 45.
+    assert [(e.sobre["data"]["cantidad_anterior"], e.sobre["data"]["cantidad_nueva"]) for e in stock] == [
+        (50, 48), (48, 45)]
 
-    sesion.commit.assert_not_awaited()
+
+async def test_el_sobre_lleva_usuario_ip_productor_y_fecha_con_zona(sesion, repo):
+    await VentaService.registrar_ticket(sesion, "vendedor7", _ticket(2), "10.0.0.5")
+
+    sobre = _eventos(sesion, "sale.registered")[0].sobre
+    assert sobre["username"] == "vendedor7"
+    assert sobre["client_ip"] == "10.0.0.5"
+    assert sobre["producer"] == "pharma-api-py"
+    assert datetime.fromisoformat(sobre["occurred_at"]).utcoffset() is not None
+    assert sobre["data"]["cantidad"] == 2
+    assert sobre["data"]["dnicliente"] == "99999001S"
+
+
+async def test_dos_peticiones_distintas_no_comparten_ticket(sesion, repo):
+    await VentaService.registrar_ticket(sesion, "vendedor7", _ticket(1))
+    await VentaService.registrar_ticket(sesion, "vendedor7", _ticket(1))
+
+    a, b = _eventos(sesion, "sale.registered")
+    assert a.sobre["ticket_id"] != b.sobre["ticket_id"]
 
 
 # -------------------------------------------------------------------------
@@ -219,68 +248,6 @@ async def test_si_el_articulo_no_existe_no_cancela_sin_reponer(sesion, repo):
 # -------------------------------------------------------------------------
 # NUEVO (2026-12-12): el evento sale en la outbox, en el mismo commit
 # -------------------------------------------------------------------------
-def _filas_outbox(sesion):
-    """Las filas Outbox que el service anadio a la sesion falsa."""
-    from app.models.outbox_model import Outbox
-    return [c.args[0] for c in sesion.add.call_args_list if isinstance(c.args[0], Outbox)]
-
-
-async def test_registrar_una_lista_anade_un_evento_por_linea_con_el_mismo_ticket(sesion, repo):
-    await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO, VENTA_DTO], "10.0.0.5")
-
-    filas = _filas_outbox(sesion)
-    assert len(filas) == 2
-    assert {f.event_type for f in filas} == {"sale.registered"}
-    assert {f.clave for f in filas} == {"8470001234567"}
-    # Mismo ticket en todo el lote, un event_id distinto por linea.
-    assert len({f.sobre["ticket_id"] for f in filas}) == 1
-    assert filas[0].sobre["ticket_id"] is not None
-    assert filas[0].event_id != filas[1].event_id
-    assert filas[0].sobre["event_id"] == str(filas[0].event_id)
-    # Y todo en UN commit: el de las ventas.
-    assert sesion.commit.await_count == 1
-
-
-async def test_el_sobre_lleva_usuario_ip_productor_y_fecha_con_zona(sesion, repo):
-    from datetime import datetime
-    await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO], "10.0.0.5")
-
-    sobre = _filas_outbox(sesion)[0].sobre
-    assert sobre["username"] == "vendedor7"
-    assert sobre["client_ip"] == "10.0.0.5"
-    assert sobre["producer"] == "pharma-api-py"
-    assert datetime.fromisoformat(sobre["occurred_at"]).utcoffset() is not None
-    assert sobre["data"]["cantidad"] == 2
-    assert sobre["data"]["dnicliente"] == "12345678A"
-
-
-async def test_dos_peticiones_distintas_no_comparten_ticket(sesion, repo):
-    await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO], "1.1.1.1")
-    await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO], "1.1.1.1")
-
-    a, b = _filas_outbox(sesion)
-    assert a.sobre["ticket_id"] != b.sobre["ticket_id"]
-
-
-async def test_registrar_una_venta_suelta_anade_su_evento(sesion, repo):
-    await VentaService.registrar_venta(sesion, "vendedor7", VENTA_DTO, "10.0.0.5")
-
-    filas = _filas_outbox(sesion)
-    assert len(filas) == 1
-    assert filas[0].sobre["ticket_id"] is not None
-    assert sesion.commit.await_count == 1
-
-
-async def test_si_una_linea_da_404_no_se_confirma_nada(sesion, repo):
-    otro = construir_articulo(cantidad=50)
-    repo["activo"].side_effect = [otro, None]
-
-    with pytest.raises(ResourceNotFoundException):
-        await VentaService.registrar_ventas(sesion, "vendedor7", [VENTA_DTO, VENTA_DTO], "1.1.1.1")
-
-    sesion.commit.assert_not_awaited()
-
-
 # -------------------------------------------------------------------------
 # NUEVO (2026-12-12): cancelar_venta deja sale.cancelled + stock.changed
 # -------------------------------------------------------------------------

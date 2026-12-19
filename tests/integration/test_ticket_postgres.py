@@ -57,6 +57,9 @@ async def test_vende_baja_el_stock_y_deja_los_eventos(client, autenticar, sesion
         (IBU, "Ibuprofeno", 10.05), (PARA, "Paracetamol", 1.1)]
     assert [e.event_type for e in eventos] == ["sale.registered", "stock.changed"] * 2
     assert len({e.sobre["ticket_id"] for e in eventos if e.event_type == "sale.registered"}) == 1
+    # El venta_id del evento es el id real, y aun no los ha mandado nadie a Kafka.
+    assert [e.sobre["data"]["venta_id"] for e in eventos[::2]] == [v.id for v in ventas]
+    assert all(e.enviado_en is None and e.creado_en is not None for e in eventos)
     assert eventos[1].sobre["data"] == {
         "codigo": IBU, "cantidad_anterior": 10, "cantidad_nueva": 7, "motivo": "venta"}
 

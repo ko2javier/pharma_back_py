@@ -1,8 +1,9 @@
 # pharma_back_py — EasyFarma API on FastAPI
 
 A full rewrite of the **EasyFarma** pharmacy backend (`farmacia-ko2-back`, Spring Boot 3 /
-Java 21) on **fully async FastAPI**. Same data, same 25 REST endpoints, same JSON
-contract — so the existing Angular frontend switched to it without a single change.
+Java 21) on **fully async FastAPI**. It started with the same data, the same 25 REST
+endpoints and the same JSON contract — so the existing Angular frontend switched to it
+without a single change. Since then, one new endpoint has replaced three of the originals.
 
 **It is live.** Since 2026-10-12 the production frontend at `pharma.ko2-oreilly.com` is
 served by this API, running on a Hetzner VPS behind Cloudflare. The Java backend was
@@ -103,8 +104,8 @@ app at startup naming the variable, instead of failing later with something cryp
 ## Tests
 
 ```bash
-pytest -q                 # 283 tests, ~8 s, no network and no database
-pytest -m integration     # 57 tests against real PostgreSQL and Kafka in Docker (Testcontainers), ~45 s
+pytest -q                 # 262 tests, ~8 s, no network and no database
+pytest -m integration     # 46 tests against real PostgreSQL and Kafka in Docker (Testcontainers), ~45 s
 ```
 
 Every external boundary is mocked in the default run: it never opens a connection to
@@ -136,7 +137,7 @@ Every push to `master` goes to production through `.github/workflows/deploy.yml`
 nothing reaches the server without passing both test suites:
 
 ```
-push ──┬──▶ tests         283 unit and contract tests, mocked database
+push ──┬──▶ tests         262 unit and contract tests, mocked database
        └──▶ integration   real PostgreSQL 18.7 and Kafka 3.7 via Testcontainers
                  │  both must pass
                  ▼
@@ -192,8 +193,8 @@ for free and that nothing in the code mentioned:
 
 ## Original project
 
-`farmacia-ko2-back` — Spring Boot 3, Java 21, MySQL on Aiven. This repository replicates
-its 25 REST endpoints and its data model. Where behaviour differs, it is deliberate and
+`farmacia-ko2-back` — Spring Boot 3, Java 21, MySQL on Aiven. This repository replicated
+its 25 REST endpoints and its data model; three have since been replaced (see below). Where behaviour differs, it is deliberate and
 documented in `ESTRUCTURA.md` — for instance, AEMPS query parameters are URL-encoded here,
 where the Java concatenated them into the URL. The two that change what the data looks like:
 
@@ -205,6 +206,8 @@ where the Java concatenated them into the URL. The two that change what the data
   cancellation — also for a product that has since been retired. The Java recorded the
   cancellation and left the stock untouched.
 
-One endpoint is new. **`POST /ventas/ticket` sells and updates the stock in one transaction**,
+One endpoint is new, and it replaced three. **`POST /ventas/ticket` sells and updates the stock in one transaction**,
 with the product rows locked and the price taken from the database. The original needed two
-requests, so a closed tab between them left a sale that never reached the stock.
+requests, so a closed tab between them left a sale that never reached the stock. Once the
+frontend had moved to it, `/ventas/registrar`, `/ventas/registrar/list` and
+`/articulos/updateStock` were removed.

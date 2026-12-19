@@ -107,8 +107,8 @@ def repos(monkeypatch):
 
     for clase, nombres in (
         (ArticuloRepository, ("find_by_codigo", "find_by_id", "codigo_en_uso", "save",
-                              "find_by_codigo_incluso_retirados")),
-        (VentaRepository, ("find_by_id", "delete")),
+                              "find_by_codigo_incluso_retirados", "find_by_codigos_bloqueando")),
+        (VentaRepository, ("find_by_id", "save", "delete")),
         (VentaCanceladaRepository, ("save",)),
     ):
         for nombre in nombres:
@@ -137,19 +137,41 @@ async def test_sale_cancelled_y_stock_changed_de_cancelar_validan_con_el_worker(
     assert (stock.cantidad_anterior, stock.cantidad_nueva, stock.motivo) == (50, 53, "cancelacion")
 
 
-async def test_stock_changed_de_updatestock_y_updateitem_valida_con_el_worker(sesion, repos):
+async def test_los_eventos_de_un_ticket_validan_con_el_worker(sesion, repos):
+    from app.repositories.articulo_repository import ArticuloRepository
+    from app.repositories.venta_repository import VentaRepository
+    from app.schemas.venta_schema import LineaTicket, TicketCreate
+    from app.services.venta_service import VentaService
+    from tests.conftest import construir_articulo
+
+    codigo = "8470001234567"
+    ArticuloRepository.find_by_codigos_bloqueando.return_value = {
+        codigo: construir_articulo(cantidad=50, codigo=codigo)}
+
+    async def save(_, venta):
+        venta.id = 7   # en la base de verdad lo pone el flush
+    VentaRepository.save.side_effect = save
+
+    await VentaService.registrar_ticket(
+        sesion, "v", TicketCreate(dnicliente="99999001S", lineas=[LineaTicket(codigo=codigo, cantidad=3)]))
+
+    venta, stock = (Sobre.model_validate(s) for s in _sobres(sesion))
+    assert VentaRegistrada.model_validate(venta.data).venta_id == 7
+    assert venta.ticket_id is not None
+    datos = StockCambiado.model_validate(stock.data)
+    assert (datos.cantidad_anterior, datos.cantidad_nueva, datos.motivo) == (50, 47, "venta")
+
+
+async def test_stock_changed_de_updateitem_valida_con_el_worker(sesion, repos):
     from app.schemas.articulo_schema import ArticuloUpdate
     from app.services.articulo_service import ArticuloService
 
-    await ArticuloService.update_stock_batch(
-        sesion, [ArticuloUpdate(codigo="8470001234567", cantidad_vendida=3)], "v", "1.1.1.1"
-    )
     await ArticuloService.update_item(
         sesion, ArticuloUpdate(codigo="8470001234567", cantidad=7, precio=12.95), "j", "1.1.1.1"
     )
 
     motivos = [StockCambiado.model_validate(Sobre.model_validate(s).data).motivo for s in _sobres(sesion)]
-    assert motivos == ["venta", "ajuste"]
+    assert motivos == ["ajuste"]
 
 
 async def test_los_article_star_tienen_un_sobre_valido_para_el_worker(sesion, repos):

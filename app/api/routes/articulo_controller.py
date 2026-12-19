@@ -1,5 +1,5 @@
 # app/api/routes/articulo_controller.py
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -64,46 +64,6 @@ async def obtener_todos(session: AsyncSession = Depends(get_db)):
     if not articulos:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     return articulos
-
-
-# Los try/except ValueError de estos tres endpoints son lo que queda obsoleto
-# con el paso 8. Antes hacían falta porque el servicio lanzaba ValueError, que
-# no dice nada de HTTP, así que había que traducirlo aquí a mano; ahora el
-# servicio lanza ResourceNotFoundException / InsufficientStockException y
-# handlers.py las convierte en 404 y 409 para toda la app. Es la diferencia
-# entre un try/catch en cada controlador y tener el @RestControllerAdvice.
-#
-# De paso arregla una incoherencia: el MISMO "artículo no encontrado" salía como
-# 400 aquí (except ValueError) y como 404 en /updateItem.
-# ATENCION: esta puerta SOLO la llama el carrito, tras cobrar (carritocomponent.ts:186).
-# Por eso el evento stock.changed lleva motivo "venta". Si otra pantalla la usara
-# para otra cosa, el motivo seria mentira y el worker contaria mal.
-# ANTES (hasta el 12/12/2026): async def actualizar_stock_lote(updates, session)
-# Ahora pide usuario e IP (sin ellos el evento no sabe quien lo provoca).
-@router.put("/updateStock", response_model=list[ArticuloOut])
-async def actualizar_stock_lote(
-        request: Request,
-        updates: list[ArticuloUpdate],
-        session: AsyncSession = Depends(get_db),
-        current_user: Users = Depends(get_current_user),
-):
-    # OBSOLETO:
-    #     try:
-    #         articulos_actualizados = await ArticuloService.update_stock_batch(session, updates)
-    #         ...
-    #     except ValueError as e:
-    #         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    # ANTES (hasta el 12/12/2026): update_stock_batch(session, updates)
-    ip_address = request.client.host if request.client else "unknown"
-    articulos_actualizados = await ArticuloService.update_stock_batch(
-        session, updates, current_user.username, ip_address
-    )
-    if not articulos_actualizados:
-        # Esto NO es el "no encontrado" del servicio: es el caso de que llegue
-        # una lista vacía. El Java respondía igual (ResponseEntity.notFound()
-        # cuando la lista vuelve vacía, ArticuloController.java:56-58).
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No se actualizaron artículos")
-    return articulos_actualizados
 
 
 # Desde el 12/12/2026 sólo ADMIN y SUPERADMIN: el front sólo muestra esto a ellos;

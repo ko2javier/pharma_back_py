@@ -1,10 +1,9 @@
 # tests/test_articulo_controller.py
 #
-# NIVEL 2: los 7 endpoints de /articulos con el service sustituido.
+# NIVEL 2: los 6 endpoints de /articulos con el service sustituido.
 #
 # Lo que se vigila aqui, por orden de importancia:
-#   1. El 204 con lista vacia (lo hace el Java: ArticuloController.java:44-50)
-#      y el 404 del updateStock vacio, que NO es lo mismo.
+#   1. El 204 con lista vacia (lo hace el Java: ArticuloController.java:44-50).
 #   2. Que las excepciones del paso 8 salgan con su codigo y NO como 500: ese
 #      era el estado anterior, donde "no encontrado" y "stock insuficiente"
 #      iban en el mismo RuntimeException.
@@ -12,10 +11,8 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.orm.exc import StaleDataError
 
 from app.exceptions.custom import (
-    InsufficientStockException,
     ResourceNotFoundException,
 )
 from app.services.articulo_service import ArticuloService
@@ -35,7 +32,6 @@ def servicio(monkeypatch):
     for nombre in (
         "get_all",
         "search_by_keyword",
-        "update_stock_batch",
         "update_item",
         "insertar_articulo",
         "get_by_id",
@@ -106,86 +102,6 @@ async def test_buscar_sin_resultados_da_204(client, autenticar, servicio):
     r = await client.get("/articulos/search/noexiste")
 
     assert r.status_code == 204
-
-
-# -------------------------------------------------------------------------
-# PUT /articulos/updateStock  (el del carrito)
-# -------------------------------------------------------------------------
-async def test_actualizar_stock_devuelve_los_articulos_actualizados(client, autenticar, servicio):
-    autenticar()
-    servicio["update_stock_batch"].return_value = [construir_articulo(cantidad=48)]
-
-    r = await client.put(
-        "/articulos/updateStock",
-        json=[{"codigo": "8470001234567", "cantidadVendida": 2}],
-    )
-
-    assert r.status_code == 200
-    assert r.json()[0]["cantidad"] == 48
-
-
-async def test_actualizar_stock_con_lista_vacia_da_404(client, autenticar, servicio):
-    """Este 404 no es "el articulo no existe": es que llego una lista vacia y
-    no se actualizo nada. El Java responde igual (notFound cuando la lista
-    vuelve vacia, ArticuloController.java:56-58)."""
-    autenticar()
-    servicio["update_stock_batch"].return_value = []
-
-    r = await client.put("/articulos/updateStock", json=[])
-
-    assert r.status_code == 404
-    assert r.json()["detail"] == "No se actualizaron artículos"
-
-
-async def test_articulo_inexistente_en_el_lote_da_404_y_no_500(client, autenticar, servicio):
-    # Antes del paso 8 esto era un ValueError sin handler: 500.
-    autenticar()
-    servicio["update_stock_batch"].side_effect = ResourceNotFoundException(
-        "Artículo no encontrado: 8470009999999"
-    )
-
-    r = await client.put(
-        "/articulos/updateStock",
-        json=[{"codigo": "8470009999999", "cantidadVendida": 1}],
-    )
-
-    assert r.status_code == 404
-    # La clave es "error", la del GlobalExceptionHandler del Java, no "detail".
-    assert r.json() == {"error": "Artículo no encontrado: 8470009999999"}
-
-
-async def test_stock_insuficiente_da_409_y_no_404(client, autenticar, servicio):
-    """En el Java los dos motivos iban en el mismo RuntimeException y los dos
-    acababan en 500, asi que el frontend no podia distinguirlos. Aqui el 409
-    tiene mensaje propio en carritocomponent.ts:189."""
-    autenticar()
-    servicio["update_stock_batch"].side_effect = InsufficientStockException(
-        "Stock insuficiente para 8470001234567"
-    )
-
-    r = await client.put(
-        "/articulos/updateStock",
-        json=[{"codigo": "8470001234567", "cantidadVendida": 999}],
-    )
-
-    assert r.status_code == 409
-    assert r.json() == {"error": "Stock insuficiente para 8470001234567"}
-
-
-async def test_el_bloqueo_optimista_da_409_con_mensaje_para_el_usuario(client, autenticar, servicio):
-    """StaleDataError es el OptimisticLockException de Hibernate: otra caja
-    toco el mismo articulo entre el SELECT y el UPDATE. El mensaje lo pone el
-    handler, no el service, porque el del service no es presentable."""
-    autenticar()
-    servicio["update_stock_batch"].side_effect = StaleDataError("version mismatch")
-
-    r = await client.put(
-        "/articulos/updateStock",
-        json=[{"codigo": "8470001234567", "cantidadVendida": 1}],
-    )
-
-    assert r.status_code == 409
-    assert "otro usuario" in r.json()["error"]
 
 
 # -------------------------------------------------------------------------
@@ -360,17 +276,6 @@ async def test_vincular_aemps_en_articulo_inexistente_da_404(client, autenticar,
 # NUEVO (2026-12-12): los tres endpoints que no sabian quien llamaba ahora
 # pasan usuario e IP al service (los necesita el evento de la outbox).
 # -------------------------------------------------------------------------
-async def test_update_stock_pasa_usuario_e_ip_al_service(client, autenticar, servicio):
-    autenticar(username="vendedor7")
-    servicio["update_stock_batch"].return_value = [construir_articulo()]
-
-    await client.put("/articulos/updateStock", json=[{"codigo": "8470001234567", "cantidadVendida": 1}])
-
-    args = servicio["update_stock_batch"].await_args.args
-    assert args[2] == "vendedor7"
-    assert args[3]  # la IP: en los tests es la del cliente falso, nunca vacia
-
-
 async def test_update_item_pasa_usuario_e_ip_al_service(client, autenticar, servicio):
     autenticar(permiso="ADMIN", username="jefe")
     servicio["update_item"].return_value = construir_articulo()
@@ -418,18 +323,6 @@ async def test_update_item_con_cantidad_cero_sigue_dando_200(client, autenticar,
     )
 
     assert r.status_code == 200
-
-
-async def test_update_stock_con_cantidad_vendida_negativa_da_422_y_no_llama_al_service(client, autenticar, servicio):
-    autenticar()
-
-    r = await client.put(
-        "/articulos/updateStock",
-        json=[{"codigo": "8470001234567", "cantidadVendida": -1}],
-    )
-
-    assert r.status_code == 422
-    servicio["update_stock_batch"].assert_not_called()
 
 
 async def test_insertar_con_cantidad_negativa_da_422_y_no_llama_al_service(client, autenticar, servicio):

@@ -38,9 +38,8 @@ class InsufficientStockException(Exception):
     (ArticuloService.java:39, un RuntimeException con los dos motivos en el
     mismo mensaje) y salía como 500. Aquí se separa porque no es lo mismo: el
     artículo existe, es su estado el que no permite la operación. Va como 409
-    a propósito — carritocomponent.ts:189 ya tiene mensaje propio para el 409
-    de /updateStock ("el stock fue modificado, recarga e inténtalo"), que es
-    casi exactamente lo que ha pasado.
+    a propósito: el carrito del Angular tiene mensaje propio para el 409 de
+    /ventas/ticket ("el stock ha cambiado").
     """
 
 

@@ -26,12 +26,10 @@ class ArticuloCreate(BaseModel):
 
 
 class ArticuloUpdate(BaseModel):
-    """← UpdateDTO.java — se reutiliza en dos endpoints distintos:
+    """← UpdateDTO.java — cuerpo de PUT /articulos/updateItem.
 
-    - PUT /articulos/updateStock  (lote): solo usa 'codigo' y 'cantidadVendida'.
-    - PUT /articulos/updateItem:          solo usa 'codigo', 'cantidad' y 'precio'.
-
-    Por eso todo es opcional menos 'codigo', que es la clave de busqueda en los dos.
+    El Angular manda ademas 'cantidadVendida', que era de /updateStock (retirado
+    el 2026-12-19): Pydantic ignora los campos que no conoce.
     En Java los int/double no declarados llegaban como 0; aqui llegan como 0 tambien,
     para no cambiar el comportamiento.
     """
@@ -40,12 +38,9 @@ class ArticuloUpdate(BaseModel):
 
     codigo: str = Field(examples=["8470001234567"])
     # ANTES (hasta el 12/12/2026):
-    # cantidad_vendida: int = Field(default=0, alias="cantidadVendida")
     # cantidad: int = 0
-    # POR QUE ge=0: una cantidadVendida negativa SUBIA el stock (cantidad -= negativo) y
-    # esquivaba el chequeo de stock insuficiente; una cantidad negativa dejaba stock < 0
+    # POR QUE ge=0: una cantidad negativa dejaba stock < 0
     # y el evento stock.changed acabaria en la dead-letter del worker (ge=0 alli).
-    cantidad_vendida: int = Field(default=0, ge=0, alias="cantidadVendida")
     cantidad: int = Field(default=0, ge=0)
     precio: float = 0.0
     nombre: Optional[str] = None
